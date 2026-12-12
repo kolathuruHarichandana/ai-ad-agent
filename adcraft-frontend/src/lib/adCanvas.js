@@ -1,4 +1,6 @@
-// Draws a designed ad (original image + headline + CTA + logo) onto a canvas.
+import qrcode from "qrcode-generator";
+
+// Draws a designed ad (original image + headline + CTA + logo + QR) onto a canvas.
 // The same function renders the live preview and the exported PNG, so what
 // you see is exactly what you download. The original image is never changed.
 
@@ -47,7 +49,88 @@ export function defaultDesign(copy = {}, kit = {}) {
     logoSize: 18, // % of image width
     logoX: 0, // 0 = left, 1 = right (inside the safe margin)
     logoY: 0, // 0 = top, 1 = bottom
+    ctaX: null, // null = placed by the layout; otherwise 0..1 like the logo
+    ctaY: null,
+    link: kit.website || "", // where the button should send people
+    showQr: false,
+    qrSize: 16, // % of image width
+    qrX: 1,
+    qrY: 1,
+    showLinkText: false, // print the short link under the button
   };
+}
+
+// ---------- links ----------
+// Returns a full https URL, or null if the text isn't a usable web address.
+export function normalizeLink(raw) {
+  const text = (raw || "").trim();
+  if (!text) return null;
+  const withScheme = /^https?:\/\//i.test(text) ? text : `https://${text}`;
+  try {
+    const url = new URL(withScheme);
+    if (!/^https?:$/.test(url.protocol) || !url.hostname.includes(".") || /\s/.test(text)) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+// Short, readable form for printing on the ad: "fitfam.in/book".
+export function displayLink(href) {
+  return (href || "").replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "");
+}
+
+const qrCache = new Map();
+function qrMatrix(href) {
+  if (!qrCache.has(href)) {
+    const q = qrcode(0, "M");
+    q.addData(href);
+    q.make();
+    const n = q.getModuleCount();
+    const rows = [];
+    for (let r = 0; r < n; r++) {
+      const row = [];
+      for (let c = 0; c < n; c++) row.push(q.isDark(r, c));
+      rows.push(row);
+    }
+    qrCache.set(href, rows);
+  }
+  return qrCache.get(href);
+}
+
+// Where the QR code sits (canvas px). Exposed so the editor can drag it.
+export function qrRect(d, W, H) {
+  const href = normalizeLink(d.link);
+  if (!d.showQr || !href) return null;
+  const pad = W * 0.06;
+  const size = (W * d.qrSize) / 100;
+  return { x: pad + d.qrX * Math.max(0, W - pad * 2 - size), y: pad + d.qrY * Math.max(0, H - pad * 2 - size), w: size, h: size, pad, href };
+}
+
+function drawQr(ctx, r) {
+  const m = qrMatrix(r.href);
+  const n = m.length;
+  const quiet = 2; // white border (in modules) that scanners need
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.25)";
+  ctx.shadowBlur = r.w * 0.06;
+  roundRect(ctx, r.x, r.y, r.w, r.h, r.w * 0.06);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fill();
+  ctx.restore();
+  const cell = r.w / (n + quiet * 2);
+  const x0 = r.x + cell * quiet;
+  const y0 = r.y + cell * quiet;
+  ctx.fillStyle = "#111111";
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col < n; col++) {
+      if (!m[row][col]) continue;
+      // Snap to whole pixels so the code stays crisp and scannable.
+      const x = Math.round(x0 + col * cell);
+      const y = Math.round(y0 + row * cell);
+      ctx.fillRect(x, y, Math.round(x0 + (col + 1) * cell) - x, Math.round(y0 + (row + 1) * cell) - y);
+    }
+  }
 }
 
 // Picks dark or white text, whichever reads better on the given background.
@@ -118,7 +201,12 @@ function measureCta(ctx, d, W) {
   const size = (W * d.ctaSize) / 100;
   ctx.font = fontSpec(d.font, fontWeights(d.font).cta, size);
   const textW = ctx.measureText(d.cta).width;
-  return { size, w: textW + size * 2.4, h: size * 2.5 };
+  const h = size * 2.5;
+  const href = normalizeLink(d.link);
+  const linkText = d.showLinkText && href ? displayLink(href) : "";
+  const linkSize = size * 0.78;
+  const linkH = linkText ? linkSize * 1.7 : 0;
+  return { size, w: textW + size * 2.4, h, linkText, linkSize, blockH: h + linkH };
 }
 
 function drawHeadline(ctx, d, m, W, pad, top, color, withShadow) {
@@ -142,18 +230,43 @@ function ctaX(d, c, W, pad) {
   return d.align === "left" ? pad : d.align === "right" ? W - pad - c.w : (W - c.w) / 2;
 }
 
-// Bottom button position, lifted above the logo if the two would overlap.
-function bottomCtaTop(d, c, W, H, pad, logoBox) {
-  const top = H - pad * 1.2 - c.h;
-  if (!logoBox) return top;
+// Bottom button position, lifted above the logo / QR code if they would overlap.
+function bottomCtaTop(d, c, W, H, pad, obstacles) {
+  let top = H - pad * 1.2 - c.blockH;
   const x = ctaX(d, c, W, pad);
-  const overlaps = x < logoBox.x + logoBox.w && x + c.w > logoBox.x && top < logoBox.y + logoBox.h && top + c.h > logoBox.y;
-  return overlaps ? Math.max(pad, logoBox.y - W * 0.03 - c.h) : top;
+  for (const b of obstacles) {
+    if (!b) continue;
+    const overlaps = x < b.x + b.w && x + c.w > b.x && top < b.y + b.h && top + c.blockH > b.y;
+    if (overlaps) top = Math.max(pad, b.y - W * 0.03 - c.blockH);
+  }
+  return top;
 }
 
-function drawCta(ctx, d, c, W, pad, top) {
-  if (!c) return;
-  const x = ctaX(d, c, W, pad);
+// Margin used to keep a moved button inside the image.
+const CTA_SAFE = 0.04;
+
+export function hasCustomCta(d) {
+  return d.ctaX != null && d.ctaY != null;
+}
+
+// Converts a button's top-left corner (canvas px) to the 0..1 position stored in the design.
+export function ctaPositionFromRect(x, y, w, h, W, H) {
+  const m = W * CTA_SAFE;
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+  return {
+    ctaX: W - m * 2 - w > 0 ? clamp((x - m) / (W - m * 2 - w)) : 0,
+    ctaY: H - m * 2 - h > 0 ? clamp((y - m) / (H - m * 2 - h)) : 0,
+  };
+}
+
+function customCtaRect(d, c, W, H) {
+  const m = W * CTA_SAFE;
+  return { x: m + d.ctaX * Math.max(0, W - m * 2 - c.w), y: m + d.ctaY * Math.max(0, H - m * 2 - c.blockH) };
+}
+
+function drawCta(ctx, d, c, W, pad, top, xOverride, onBand = false) {
+  if (!c) return null;
+  const x = xOverride ?? ctaX(d, c, W, pad);
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,0.25)";
   ctx.shadowBlur = c.size * 0.6;
@@ -169,6 +282,22 @@ function drawCta(ctx, d, c, W, pad, top) {
   ctx.fillStyle = contrastText(d.accentColor);
   ctx.fillText(d.cta, x + c.w / 2, top + c.h / 2 + c.size * 0.04);
   ctx.restore();
+  if (c.linkText) {
+    ctx.save();
+    ctx.font = fontSpec(d.font, fontWeights(d.font).cta, c.linkSize);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    if (onBand) ctx.fillStyle = contrastText(d.bandColor);
+    else {
+      ctx.fillStyle = d.textColor;
+      ctx.shadowColor = "rgba(0,0,0,0.55)";
+      ctx.shadowBlur = c.linkSize * 0.4;
+    }
+    ctx.fillText(c.linkText, x + c.w / 2, top + c.h + c.linkSize * 0.45);
+    ctx.restore();
+  }
+  // The whole block (button + link line) can be grabbed and moved.
+  return { x, y: top, w: c.w, h: c.blockH };
 }
 
 // Where the logo sits, in canvas pixels. Exposed so the editor can drag it.
@@ -198,28 +327,42 @@ export function drawAd(ctx, { image, logo, design: d }) {
   const defaultTop = pad * 1.6;
   const headTop = logoBox && logoBox.y < defaultTop + head.height * 0.5 ? Math.max(defaultTop, logoBox.y + logoBox.h + gap * 0.7) : defaultTop;
 
+  const qrBox = qrRect(d, W, H);
+  const movedCta = cta && hasCustomCta(d);
+  const inLayoutCta = movedCta ? null : cta;
+  let ctaBox = null;
+
   if (d.layout === "band") {
-    const inner = (d.headline.trim() ? head.height : 0) + (cta ? (head.lines.length ? gap : 0) + cta.h : 0);
+    const inner = (d.headline.trim() ? head.height : 0) + (inLayoutCta ? (head.lines.length ? gap : 0) + inLayoutCta.blockH : 0);
     const bandH = inner + pad * 1.6;
     ctx.fillStyle = d.bandColor;
     ctx.fillRect(0, H - bandH, W, bandH);
     let y = H - bandH + pad * 0.8;
     drawHeadline(ctx, d, head, W, pad, y, contrastText(d.bandColor), false);
     if (head.lines.length) y += head.height + gap;
-    drawCta(ctx, d, cta, W, pad, y);
+    ctaBox = drawCta(ctx, d, inLayoutCta, W, pad, y, undefined, true);
   } else if (d.layout === "minimal") {
     if (d.shade) gradient(ctx, W, H * 0.72, H, false, 0.5);
-    if (cta) drawCta(ctx, d, cta, W, pad, bottomCtaTop(d, cta, W, H, pad, logoBox));
+    if (inLayoutCta) ctaBox = drawCta(ctx, d, inLayoutCta, W, pad, bottomCtaTop(d, inLayoutCta, W, H, pad, [logoBox, qrBox]));
   } else {
     if (d.shade) {
       if (head.lines.length) gradient(ctx, W, 0, Math.min(H * 0.6, headTop + head.height + H * 0.1), true, 0.55);
-      if (cta) gradient(ctx, W, H * 0.7, H, false, 0.5);
+      if (inLayoutCta) gradient(ctx, W, H * 0.7, H, false, 0.5);
     }
     drawHeadline(ctx, d, head, W, pad, headTop, d.textColor, true);
-    if (cta) drawCta(ctx, d, cta, W, pad, bottomCtaTop(d, cta, W, H, pad, logoBox));
+    if (inLayoutCta) ctaBox = drawCta(ctx, d, inLayoutCta, W, pad, bottomCtaTop(d, inLayoutCta, W, H, pad, [logoBox, qrBox]));
   }
 
+  // A button the user moved is drawn exactly where they put it.
+  if (movedCta) {
+    const r = customCtaRect(d, cta, W, H);
+    ctaBox = drawCta(ctx, d, cta, W, pad, r.y, r.x);
+  }
+
+  if (qrBox) drawQr(ctx, qrBox);
   if (logoBox) ctx.drawImage(logo, logoBox.x, logoBox.y, logoBox.w, logoBox.h);
+  // Positions of the draggable pieces, for the editor's hit-testing.
+  return { cta: ctaBox, logo: logoBox, qr: qrBox };
 }
 
 // Loads an image so it can be drawn and exported (needs CORS from Storage).

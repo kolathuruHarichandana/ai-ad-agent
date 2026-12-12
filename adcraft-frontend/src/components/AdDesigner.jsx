@@ -1,7 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { BRAND_FONTS, DEFAULT_BRAND_KIT, fetchBrandKit } from "../lib/brandKit";
-import { LAYOUTS, LOGO_PRESETS, defaultDesign, drawAd, ensureFont, exportPng, loadCorsImage, logoRect } from "../lib/adCanvas";
+import {
+  LAYOUTS,
+  LOGO_PRESETS,
+  ctaPositionFromRect,
+  defaultDesign,
+  displayLink,
+  drawAd,
+  ensureFont,
+  exportPng,
+  hasCustomCta,
+  loadCorsImage,
+  normalizeLink,
+} from "../lib/adCanvas";
 
 // ---------- undo / redo ----------
 function useHistory() {
@@ -133,7 +145,9 @@ export default function AdDesigner({ asset, copy, onClose }) {
   const [exporting, setExporting] = useState(false);
   const [exportMsg, setExportMsg] = useState(null);
   const [dragging, setDragging] = useState(false);
-  const [hoverLogo, setHoverLogo] = useState(false);
+  const [hoverItem, setHoverItem] = useState(null); // "logo" | "qr" | "cta" | null
+  const [copyMsg, setCopyMsg] = useState(null);
+  const boxes = useRef({ cta: null, logo: null, qr: null }); // where the draggable pieces were last drawn
   const canvasRef = useRef(null);
   const drag = useRef(null);
 
@@ -190,7 +204,7 @@ export default function AdDesigner({ asset, copy, onClose }) {
     if (!canvas || !image || !design) return;
     if (canvas.width !== image.naturalWidth) canvas.width = image.naturalWidth;
     if (canvas.height !== image.naturalHeight) canvas.height = image.naturalHeight;
-    drawAd(canvas.getContext("2d"), { image, logo, design });
+    boxes.current = drawAd(canvas.getContext("2d"), { image, logo, design });
   }, [image, logo, design, fontTick]);
 
   // Keyboard: Escape closes, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo.
@@ -216,44 +230,82 @@ export default function AdDesigner({ asset, copy, onClose }) {
     };
   }, [onClose, undo, redo]);
 
-  // ---- drag the logo on the preview ----
+  // ---- drag the logo or the button on the preview ----
   function toCanvas(e) {
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
     return { x: ((e.clientX - rect.left) * canvas.width) / rect.width, y: ((e.clientY - rect.top) * canvas.height) / rect.height };
   }
-  function hitLogo(p) {
-    const r = image && design ? logoRect(design, logo, image.naturalWidth, image.naturalHeight) : null;
-    return r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h ? r : null;
+  // The logo is drawn on top, so it wins when the two overlap.
+  function hitTest(p) {
+    const inside = (r) => r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+    if (inside(boxes.current.logo)) return { kind: "logo", r: boxes.current.logo };
+    if (inside(boxes.current.qr)) return { kind: "qr", r: boxes.current.qr };
+    if (inside(boxes.current.cta)) return { kind: "cta", r: boxes.current.cta };
+    return null;
   }
   function onPointerDown(e) {
     const p = toCanvas(e);
-    const r = hitLogo(p);
-    if (!r) return;
+    const hit = hitTest(p);
+    if (!hit) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { start: p, logoX: design.logoX, logoY: design.logoY, spanX: image.naturalWidth - r.pad * 2 - r.w, spanY: image.naturalHeight - r.pad * 2 - r.h };
+    const { r } = hit;
+    drag.current = {
+      kind: hit.kind,
+      key: `drag-${Date.now()}`, // one undo step per drag
+      start: p,
+      rect: r,
+      fx: hit.kind === "qr" ? design.qrX : design.logoX,
+      fy: hit.kind === "qr" ? design.qrY : design.logoY,
+      spanX: hit.kind !== "cta" ? image.naturalWidth - r.pad * 2 - r.w : 0,
+      spanY: hit.kind !== "cta" ? image.naturalHeight - r.pad * 2 - r.h : 0,
+    };
     setDragging(true);
   }
   function onPointerMove(e) {
     const p = toCanvas(e);
     if (!drag.current) {
-      setHoverLogo(!!hitLogo(p));
+      setHoverItem(hitTest(p)?.kind || null);
       return;
     }
     const d = drag.current;
+    const dx = p.x - d.start.x;
+    const dy = p.y - d.start.y;
+    if (d.kind === "cta") {
+      set(ctaPositionFromRect(d.rect.x + dx, d.rect.y + dy, d.rect.w, d.rect.h, image.naturalWidth, image.naturalHeight), d.key);
+      return;
+    }
     const clamp = (v) => Math.min(1, Math.max(0, v));
-    set(
-      {
-        logoX: d.spanX > 0 ? clamp(d.logoX + (p.x - d.start.x) / d.spanX) : 0,
-        logoY: d.spanY > 0 ? clamp(d.logoY + (p.y - d.start.y) / d.spanY) : 0,
-      },
-      "logo-drag",
-    );
+    const nx = d.spanX > 0 ? clamp(d.fx + dx / d.spanX) : 0;
+    const ny = d.spanY > 0 ? clamp(d.fy + dy / d.spanY) : 0;
+    set(d.kind === "qr" ? { qrX: nx, qrY: ny } : { logoX: nx, logoY: ny }, d.key);
   }
   function onPointerUp() {
     drag.current = null;
     setDragging(false);
+  }
+
+  // Post text with the link, for platforms where links in captions are clickable.
+  function buildCaption() {
+    const href = normalizeLink(design.link);
+    const parts = [design.headline || copy?.hook, copy?.body, href ? `${design.cta || copy?.cta || "Learn more"}: ${href}` : design.cta || copy?.cta];
+    return parts.map((p) => (p || "").trim()).filter(Boolean).join("\n\n");
+  }
+  async function handleCopyCaption() {
+    const text = buildCaption();
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    setCopyMsg(normalizeLink(design.link) ? "Caption with your link copied. Paste it as the post text." : "Caption copied. Add a link above to include it.");
+    setTimeout(() => setCopyMsg(null), 4000);
   }
 
   async function handleDownload() {
@@ -280,6 +332,9 @@ export default function AdDesigner({ asset, copy, onClose }) {
   }
 
   const presetActive = (p) => design && Math.abs(design.logoX - p.x) < 0.01 && Math.abs(design.logoY - p.y) < 0.01;
+  const qrPresetActive = (p) => design && Math.abs(design.qrX - p.x) < 0.01 && Math.abs(design.qrY - p.y) < 0.01;
+  const linkHref = design ? normalizeLink(design.link) : null;
+  const linkInvalid = design && design.link.trim() && !linkHref;
 
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-[#2A2A25]/50 sm:p-4" role="dialog" aria-modal="true" aria-label="Design ad">
@@ -320,9 +375,9 @@ export default function AdDesigner({ asset, copy, onClose }) {
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerUp}
-                onPointerLeave={() => !drag.current && setHoverLogo(false)}
+                onPointerLeave={() => !drag.current && setHoverItem(null)}
                 className="max-h-[58vh] max-w-full rounded-xl shadow-lg lg:max-h-[calc(100vh-190px)]"
-                style={{ cursor: dragging ? "grabbing" : hoverLogo ? "grab" : "default", touchAction: hoverLogo || dragging ? "none" : "auto" }}
+                style={{ cursor: dragging ? "grabbing" : hoverItem ? "grab" : "default", touchAction: hoverItem || dragging ? "none" : "auto" }}
                 aria-label="Live preview of the designed ad"
               />
             )}
@@ -352,6 +407,14 @@ export default function AdDesigner({ asset, copy, onClose }) {
                   <input className={`${inputClass} mt-1`} value={design.cta} onChange={(e) => set({ cta: e.target.value }, "cta")} placeholder="e.g. Shop Now" maxLength={40} />
                 </label>
                 <Slider label="Button text size" value={design.ctaSize} min={2.4} max={6} step={0.1} onChange={(v) => set({ ctaSize: v }, "ctaSize")} />
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-[#F6F3E9] px-3 py-2 text-[11px] text-[#6B6B62]">
+                  <span>{hasCustomCta(design) ? "Button moved: it stays where you put it." : "Drag the button on the preview to place it anywhere."}</span>
+                  {hasCustomCta(design) && (
+                    <button onClick={() => set({ ctaX: null, ctaY: null })} className="shrink-0 font-medium text-[#3E5C43] hover:underline">
+                      Reset position
+                    </button>
+                  )}
+                </div>
                 <div>
                   <p className="mb-1 text-xs text-[#3B3B34]">Alignment</p>
                   <Segmented label="Text alignment" options={ALIGN_OPTIONS} value={design.align} onChange={(v) => set({ align: v })} />
@@ -366,6 +429,50 @@ export default function AdDesigner({ asset, copy, onClose }) {
                     ))}
                   </select>
                 </label>
+              </Section>
+
+              <Section title="Button link">
+                <label className="block text-xs text-[#3B3B34]">
+                  Where should the button take people?
+                  <input
+                    className={`${inputClass} mt-1 ${linkInvalid ? "border-[#D98A5F]" : ""}`}
+                    value={design.link}
+                    onChange={(e) => set({ link: e.target.value }, "link")}
+                    placeholder="e.g. fitfam.in/book"
+                    inputMode="url"
+                    aria-invalid={!!linkInvalid}
+                  />
+                </label>
+                {linkInvalid && <p className="-mt-1 text-[11px] text-[#B4532A]">That doesn't look like a web address. Try something like fitfam.in/book</p>}
+                {linkHref && (
+                  <a href={linkHref} target="_blank" rel="noreferrer" className="-mt-1 truncate text-[11px] font-medium text-[#3E5C43] hover:underline">
+                    Test link: {displayLink(linkHref)} ↗
+                  </a>
+                )}
+                <Toggle label="Show QR code on the ad (scan to open)" checked={design.showQr && !!linkHref} onChange={(v) => set({ showQr: v })} />
+                {design.showQr && linkHref && (
+                  <>
+                    <Slider label="QR code size" value={design.qrSize} min={10} max={35} step={1} suffix="%" onChange={(v) => set({ qrSize: v }, "qrSize")} />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {LOGO_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          onClick={() => set({ qrX: p.x, qrY: p.y })}
+                          className={`rounded-lg border px-1 py-1.5 text-[11px] font-medium transition ${
+                            qrPresetActive(p) ? "border-[#3E5C43] bg-[#E4E9DD] text-[#3E5C43]" : "border-[#DFDACB] bg-white text-[#6B6B62] hover:bg-[#F6F3E9]"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="-mt-1 text-[11px] text-[#8A897E]">Or drag the QR code on the preview.</p>
+                  </>
+                )}
+                <Toggle label="Print the short link under the button" checked={design.showLinkText && !!linkHref} onChange={(v) => set({ showLinkText: v })} />
+                <p className="rounded-lg bg-[#F6F3E9] px-3 py-2 text-[11px] leading-relaxed text-[#6B6B62]">
+                  Posted images can't be clicked. People reach your link by scanning the QR code, typing the short link, or tapping it in your post text, bio or a Story link sticker. Use <b>Copy caption</b> below for the post text.
+                </p>
               </Section>
 
               <Section title="Colours">
@@ -426,9 +533,17 @@ export default function AdDesigner({ asset, copy, onClose }) {
         {/* Footer */}
         <div className="flex flex-col gap-2 border-t border-[#ECE7DA] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <p className={`text-xs ${exportMsg?.type === "error" ? "text-[#B4532A]" : "text-[#8A897E]"}`} role="status">
-            {exportMsg ? exportMsg.text : image ? `PNG at original size: ${image.naturalWidth} × ${image.naturalHeight} px` : " "}
+            {copyMsg || (exportMsg ? exportMsg.text : image ? `PNG at original size: ${image.naturalWidth} × ${image.naturalHeight} px` : " ")}
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={handleCopyCaption}
+              disabled={!design}
+              title="Copy the ad text and link for your post"
+              className="rounded-xl border border-[#3E5C43] bg-white px-4 py-2 text-sm font-medium text-[#3E5C43] hover:bg-[#E4E9DD] disabled:opacity-50"
+            >
+              Copy caption
+            </button>
             <button onClick={onClose} className="rounded-xl border border-[#DFDACB] bg-white px-4 py-2 text-sm font-medium text-[#3B3B34] hover:bg-[#F6F3E9]">
               Close
             </button>
