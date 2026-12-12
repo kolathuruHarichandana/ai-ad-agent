@@ -5,7 +5,8 @@ import ResultsPage from "./ResultsPage";
 export default function CampaignDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { campaigns = [], onRegenerateVariant, onRegenerateAll } = useOutletContext();
+  const { campaigns = [], onRegenerateVariant, onRegenerateAll, onGenerateImageAd, fetchImageAssets, updateImageStatus, deleteImageAsset } =
+    useOutletContext();
 
   const campaign = campaigns.find((c) => String(c.id) === id);
 
@@ -25,6 +26,7 @@ export default function CampaignDetailPage() {
     review: campaign.review,
     approved: campaign.approved,
     revisions_used: campaign.revisions_used,
+    campaign_id: campaign.id,
   };
   const formInputs = {
     brief: campaign.brief,
@@ -40,6 +42,10 @@ export default function CampaignDetailPage() {
       onBack={() => navigate("/campaigns")}
       onRegenerateVariant={(args) => onRegenerateVariant({ ...args, ...formInputs })}
       onRegenerateAll={() => onRegenerateAll(formInputs)}
+      onGenerateImageAd={(args) => onGenerateImageAd({ ...args, ...formInputs, campaignId: campaign.id })}
+      fetchImageAssets={fetchImageAssets}
+      updateImageStatus={updateImageStatus}
+      deleteImageAsset={deleteImageAsset}
     />
   );
 }

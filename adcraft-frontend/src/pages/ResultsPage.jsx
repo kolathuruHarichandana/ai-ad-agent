@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import ImageAdReview from "../components/ImageAdReview";
 
 function SparkleIcon({ className = "" }) {
   return (
@@ -45,7 +46,45 @@ function AlertBadge() {
   );
 }
 
-function VariantCard({ variant, index, onRegenerate, isRegenerating, error }) {
+function ImageIcon({ spinning }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`h-4 w-4 ${spinning ? "animate-pulse" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.8">
+      <rect x="3" y="3" width="18" height="18" rx="3" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <path d="M21 15l-5-5L5 21" />
+    </svg>
+  );
+}
+
+function FirstImagePlaceholder() {
+  return (
+    <div className="mt-5 flex items-center gap-4 rounded-[18px] border border-dashed border-[#DFDACB] bg-[#FBF9F3] p-4">
+      <div className="flex aspect-[9/16] w-24 shrink-0 items-center justify-center rounded-xl bg-[#EFEAD9] text-[#8A897E]">
+        <ImageIcon spinning />
+      </div>
+      <div className="text-sm text-[#6B6B62]">
+        <p className="font-medium text-[#3B3B34]">Creating your image ad...</p>
+        <p className="mt-0.5 text-xs">The AI art director, image model and reviewer are working. This usually takes 30-90 seconds.</p>
+      </div>
+    </div>
+  );
+}
+
+function VariantCard({
+  variant,
+  index,
+  onRegenerate,
+  isRegenerating,
+  error,
+  imageVersions = [],
+  onGenerateImage,
+  isGeneratingImage,
+  imageError,
+  canGenerateImage,
+  onImproveImage,
+  onImageStatus,
+  onDeleteImage,
+}) {
   const [copied, setCopied] = useState(false);
 
   function handleCopy() {
@@ -81,6 +120,17 @@ function VariantCard({ variant, index, onRegenerate, isRegenerating, error }) {
             <RefreshIcon spinning={isRegenerating} />
             {isRegenerating ? "Regenerating..." : "Regenerate"}
           </button>
+          {canGenerateImage && (
+            <button
+              onClick={() => onGenerateImage(index)}
+              disabled={isGeneratingImage}
+              title={imageVersions.length ? "Create a fresh image version (previous versions are kept)" : "Generate an image ad for this copy"}
+              className="flex items-center gap-1.5 rounded-lg bg-[#3E5C43] px-2.5 py-1 text-xs font-medium text-white transition hover:bg-[#344E38] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <ImageIcon spinning={isGeneratingImage} />
+              {isGeneratingImage ? "Generating..." : imageVersions.length ? "New Version" : "Generate Image"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -105,6 +155,24 @@ function VariantCard({ variant, index, onRegenerate, isRegenerating, error }) {
           <p className="mt-0.5 inline-block rounded-lg bg-[#E4E9DD] px-2.5 py-1 text-xs font-medium text-[#3E5C43]">{variant.cta}</p>
         </div>
       </div>
+
+      {imageVersions.length > 0 ? (
+        <ImageAdReview
+          versions={imageVersions}
+          isGenerating={isGeneratingImage}
+          generateError={imageError}
+          onImprove={(asset, feedback) => onImproveImage(index, asset, feedback)}
+          onStatus={onImageStatus}
+          onDelete={(asset) => onDeleteImage(index, asset)}
+        />
+      ) : isGeneratingImage ? (
+        <FirstImagePlaceholder />
+      ) : imageError ? (
+        <div className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-[#F0C9A8] bg-[#FBEEE0] px-3 py-2 text-xs text-[#9C5A2E]">
+          <span>{imageError}</span>
+          <button onClick={() => onGenerateImage(index)} className="shrink-0 font-medium underline">Try Again</button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -123,7 +191,30 @@ function ScoreBar({ label, value }) {
   );
 }
 
-export default function ResultsPage({ result, formInputs, onBack, onRegenerateVariant, onRegenerateAll }) {
+// Sort image versions oldest -> newest and group them by copy variant.
+function groupByVariant(assets) {
+  const grouped = {};
+  for (const a of assets) {
+    if (a.variant_index == null) continue;
+    (grouped[a.variant_index] ||= []).push(a);
+  }
+  for (const k of Object.keys(grouped)) {
+    grouped[k].sort((x, y) => (x.version || 1) - (y.version || 1) || new Date(x.created_at) - new Date(y.created_at));
+  }
+  return grouped;
+}
+
+export default function ResultsPage({
+  result,
+  formInputs,
+  onBack,
+  onRegenerateVariant,
+  onRegenerateAll,
+  onGenerateImageAd,
+  fetchImageAssets,
+  updateImageStatus,
+  deleteImageAsset,
+}) {
   const [variants, setVariants] = useState(result?.copy_variants || []);
   const [review, setReview] = useState(result?.review || {});
   const [approved, setApproved] = useState(result?.approved);
@@ -131,6 +222,70 @@ export default function ResultsPage({ result, formInputs, onBack, onRegenerateVa
   const [variantErrors, setVariantErrors] = useState({});
   const [regeneratingAll, setRegeneratingAll] = useState(false);
   const [allError, setAllError] = useState(null);
+  const [images, setImages] = useState({});
+  const [generatingImages, setGeneratingImages] = useState({});
+  const [imageErrors, setImageErrors] = useState({});
+  const campaignId = result?.campaign_id;
+
+  // Load every image version already generated for this campaign.
+  useEffect(() => {
+    if (campaignId == null || !fetchImageAssets) return;
+    let cancelled = false;
+    fetchImageAssets(campaignId)
+      .then((assets) => !cancelled && setImages(groupByVariant(assets)))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [campaignId]);
+
+  function replaceAsset(index, updated) {
+    setImages((prev) => ({
+      ...prev,
+      [index]: (prev[index] || []).map((a) => (a.id === updated.id ? { ...a, ...updated } : a)),
+    }));
+  }
+
+  // Creates a new image version. parent + feedback = "improve this version";
+  // the previous version is always kept.
+  async function generateImageVersion(index, parent = null, userFeedback = null) {
+    setGeneratingImages((prev) => ({ ...prev, [index]: true }));
+    setImageErrors((prev) => ({ ...prev, [index]: null }));
+    if (parent) {
+      // Show the request immediately; the backend records the same thing.
+      replaceAsset(index, { id: parent.id, user_status: "changes_requested", user_feedback: userFeedback, user_decided_at: new Date().toISOString() });
+    }
+    try {
+      const response = await onGenerateImageAd({
+        variant: variants[index],
+        variantIndex: index,
+        parentId: parent?.id,
+        userFeedback,
+      });
+      if (response?.success && response.asset) {
+        setImages((prev) => groupByVariant([...Object.values(prev).flat(), response.asset]));
+      } else {
+        setImageErrors((prev) => ({ ...prev, [index]: response?.error || "Couldn't generate an image. Please try again." }));
+      }
+    } catch (err) {
+      setImageErrors((prev) => ({ ...prev, [index]: err.message || "Couldn't generate an image. Please try again." }));
+    } finally {
+      setGeneratingImages((prev) => ({ ...prev, [index]: false }));
+    }
+  }
+
+  async function handleImageStatus(asset, status, feedback) {
+    const updated = await updateImageStatus(asset.id, status, feedback);
+    replaceAsset(asset.variant_index, updated || { id: asset.id, user_status: status });
+  }
+
+  async function handleDeleteImage(index, asset) {
+    await deleteImageAsset(asset.id); // throws on failure; the dialog shows the error
+    setImages((prev) => ({
+      ...prev,
+      [index]: (prev[index] || []).filter((a) => a.id !== asset.id).map((a) => (a.parent_id === asset.id ? { ...a, parent_id: null } : a)),
+    }));
+  }
 
   async function handleRegenerateVariant(index) {
     setRegeneratingIndex(index);
@@ -226,6 +381,14 @@ export default function ResultsPage({ result, formInputs, onBack, onRegenerateVa
                   onRegenerate={handleRegenerateVariant}
                   isRegenerating={regeneratingIndex === i}
                   error={variantErrors[i]}
+                  imageVersions={images[i] || []}
+                  onGenerateImage={(idx) => generateImageVersion(idx)}
+                  onImproveImage={generateImageVersion}
+                  onImageStatus={handleImageStatus}
+                  onDeleteImage={handleDeleteImage}
+                  isGeneratingImage={!!generatingImages[i]}
+                  imageError={imageErrors[i]}
+                  canGenerateImage={!!onGenerateImageAd}
                 />
               ))}
             </div>
