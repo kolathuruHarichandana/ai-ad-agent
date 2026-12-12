@@ -159,6 +159,7 @@ function VariantCard({
       {imageVersions.length > 0 ? (
         <ImageAdReview
           versions={imageVersions}
+          copy={variant}
           isGenerating={isGeneratingImage}
           generateError={imageError}
           onImprove={(asset, feedback) => onImproveImage(index, asset, feedback)}

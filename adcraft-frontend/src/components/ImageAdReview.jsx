@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import ConfirmDialog from "./ConfirmDialog";
+import AdDesigner from "./AdDesigner";
 import { StatusBadge, TrashIcon, aiStatusOf, userStatusOf, formatDate } from "./imageStatus";
 
 const CRITERIA = [
@@ -54,8 +55,9 @@ function Lightbox({ asset, onClose }) {
 
 // Shows every image version of one copy variant, the AI review of the selected
 // version, and the human approval step. Old versions are kept until deleted.
-export default function ImageAdReview({ versions, isGenerating, generateError, onImprove, onStatus, onDelete }) {
+export default function ImageAdReview({ versions, copy, isGenerating, generateError, onImprove, onStatus, onDelete }) {
   const [selectedId, setSelectedId] = useState(versions[versions.length - 1]?.id);
+  const [designing, setDesigning] = useState(null);
   const [showFeedback, setShowFeedback] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [busyAction, setBusyAction] = useState(null);
@@ -178,6 +180,12 @@ export default function ImageAdReview({ versions, isGenerating, generateError, o
               <TrashIcon className="h-3.5 w-3.5" /> Delete
             </button>
           </div>
+          <button
+            onClick={() => setDesigning(asset)}
+            className="mt-2 w-full rounded-xl border border-[#3E5C43] bg-white px-3 py-2 text-xs font-semibold text-[#3E5C43] transition hover:bg-[#E4E9DD]"
+          >
+            Design Ad: add text &amp; logo
+          </button>
         </div>
 
         {/* AI review of THIS version */}
@@ -350,6 +358,7 @@ export default function ImageAdReview({ versions, isGenerating, generateError, o
         onCancel={() => setConfirmDelete(null)}
       />
       {lightbox && <Lightbox asset={lightbox} onClose={() => setLightbox(null)} />}
+      {designing && <AdDesigner asset={designing} copy={copy} onClose={() => setDesigning(null)} />}
     </div>
   );
 }

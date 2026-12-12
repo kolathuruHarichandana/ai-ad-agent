@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import ConfirmDialog from "../components/ConfirmDialog";
+import AdDesigner from "../components/AdDesigner";
 import { StatusBadge, TrashIcon, aiStatusOf, userStatusOf } from "../components/imageStatus";
 
 function ImageIcon() {
@@ -27,7 +28,14 @@ function EmptyState({ title, text }) {
 
 export default function AssetsPage() {
   const navigate = useNavigate();
-  const { fetchImageAssets, deleteImageAsset, updateImageStatus } = useOutletContext();
+  const { fetchImageAssets, deleteImageAsset, updateImageStatus, campaigns = [] } = useOutletContext();
+  const [designing, setDesigning] = useState(null);
+
+  // The ad copy (hook + CTA) for an image comes from its campaign's variant.
+  function copyFor(asset) {
+    const campaign = campaigns.find((c) => String(c.id) === String(asset.campaign_id));
+    return campaign?.copy_variants?.[asset.variant_index] || {};
+  }
   const [tab, setTab] = useState("All");
   const [assets, setAssets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -145,6 +153,12 @@ export default function AssetsPage() {
                     {statusBusy === a.id ? "Saving..." : "Change decision"}
                   </button>
                 )}
+                <button
+                  onClick={() => setDesigning(a)}
+                  className="mt-2 w-full rounded-lg border border-[#3E5C43] bg-white px-3 py-1.5 text-xs font-semibold text-[#3E5C43] transition hover:bg-[#E4E9DD]"
+                >
+                  Design Ad
+                </button>
                 {statusError?.id === a.id && (
                   <p className="mt-1 text-[11px] text-[#B4532A]">{statusError.message}</p>
                 )}
@@ -187,6 +201,7 @@ export default function AssetsPage() {
         onConfirm={doDelete}
         onCancel={() => setConfirmDelete(null)}
       />
+      {designing && <AdDesigner asset={designing} copy={copyFor(designing)} onClose={() => setDesigning(null)} />}
     </div>
   );
 }
