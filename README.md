@@ -36,6 +36,10 @@ AI creates the photo. The built-in Ad Designer then turns it into a finished ad:
 
 A button inside a posted image cannot be clicked, which is why the QR code and short link are useful. AdCraft can also copy a caption that includes the link.
 
+**The Ad Designer**, with a skincare ad. Text, colours, logo and QR code can all be changed, and the original image is kept:
+
+![Ad Designer with a skincare image ad, QR code position and colour settings](docs/ad-designer.jpg)
+
 ### Video Advertisement Example
 
 The following example demonstrates a 17-second dance studio advertisement created using AdCraft AI.
@@ -46,6 +50,18 @@ It includes three moments:
 - Final end card with a call to action
 
 ![Opening, middle and end card of a dance studio video ad](docs/video-ad.jpg)
+
+### How a Video Advertisement Is Made
+
+This example is a sample skincare ad.
+
+**1. The AI plans the scenes.** Gemini watches each clip, then chooses the best moments, their order and the captions. The user can change everything before rendering.
+
+![Scene plan with the analysed clips, captions and timings](docs/video-scene-plan.jpg)
+
+**2. The AI reviews the finished video, and the user decides.** Gemini scores the video and suggests improvements. Nothing is approved until the user approves it.
+
+![Finished video ad with AI scores, suggestions and approval buttons](docs/video-review.jpg)
 
 ## Key Features
 
