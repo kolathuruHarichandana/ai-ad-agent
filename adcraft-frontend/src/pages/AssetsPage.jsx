@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import ConfirmDialog from "../components/ConfirmDialog";
 import AdDesigner from "../components/AdDesigner";
+import VideoAssetsGrid from "../components/video/VideoAssetsGrid";
 import { StatusBadge, TrashIcon, aiStatusOf, userStatusOf } from "../components/imageStatus";
 
 function ImageIcon() {
@@ -112,7 +113,7 @@ export default function AssetsPage() {
       ) : error ? (
         <p className="mt-6 text-sm text-[#9C5A2E]">Couldn't load assets: {error}</p>
       ) : tab === "Videos" ? (
-        <EmptyState title="No videos yet" text="Video ad generation is coming soon." />
+        <VideoAssetsGrid />
       ) : shown.length === 0 ? (
         <EmptyState
           title="No images yet"
@@ -192,6 +193,7 @@ export default function AssetsPage() {
           ))}
         </div>
       )}
+      {tab === "All" && !loading && <VideoAssetsGrid heading />}
       <ConfirmDialog
         open={!!confirmDelete}
         title={`Delete image version ${confirmDelete?.version || 1}?`}

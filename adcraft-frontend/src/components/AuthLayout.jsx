@@ -1,4 +1,5 @@
 import React from "react";
+import { Link } from "react-router-dom";
 
 function SunburstIcon({ className = "" }) {
   return (
@@ -56,7 +57,7 @@ export default function AuthLayout({ children }) {
         {/* Left brand panel */}
         <div className="relative hidden flex-col justify-between p-12 lg:flex">
           <div>
-            <div className="mb-10 flex items-center gap-2">
+            <Link to="/" className="mb-10 flex items-center gap-2" aria-label="AdCraft AI home page">
               <SunburstIcon className="h-6 w-6 text-[#D9793F]" />
               <div>
                 <p className="text-[19px] font-semibold leading-tight text-[#2A2A25]">
@@ -66,7 +67,7 @@ export default function AuthLayout({ children }) {
                   AI Advertising Agent
                 </p>
               </div>
-            </div>
+            </Link>
 
             {children.headline}
 
@@ -87,7 +88,18 @@ export default function AuthLayout({ children }) {
 
         {/* Right form panel */}
         <div className="flex items-center justify-center bg-[#FBF9F3]/90 p-8 backdrop-blur-md lg:rounded-l-[28px] lg:p-14">
-          <div className="w-full max-w-[380px]">{children.form}</div>
+          <div className="w-full max-w-[380px]">
+            <Link
+              to="/"
+              className="mb-6 inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#E4DFD0] bg-white px-4 text-sm font-medium text-[#3E5C43] transition-colors hover:bg-[#F1F3EA] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3E5C43]"
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-6h4v6" />
+              </svg>
+              Go to home
+            </Link>
+            {children.form}
+          </div>
         </div>
       </div>
     </div>

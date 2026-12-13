@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import AuthLayout, { SparkleIcon, FeatureRow } from "../components/AuthLayout";
 import { supabase } from "../supabaseClient";
+import { authMessage, passwordChecks, setRememberMe } from "../lib/auth";
 
 function UserIcon() {
   return (
@@ -79,14 +80,6 @@ function LeafIcon() {
   );
 }
 
-function passwordChecks(password) {
-  return {
-    length: password.length >= 8,
-    number: /\d/.test(password),
-    upper: /[A-Z]/.test(password),
-  };
-}
-
 export default function SignupPage({ onSignup, onNavigateToLogin }) {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -95,9 +88,13 @@ export default function SignupPage({ onSignup, onNavigateToLogin }) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmEmail, setConfirmEmail] = useState(""); // set when the email must be confirmed first
+  const [resent, setResent] = useState(false);
 
   const checks = passwordChecks(password);
-async function handleSubmit(e) {
+
+  async function handleSubmit(e) {
     e.preventDefault();
     if (!fullName.trim() || !email.trim() || !password) {
       setError("Fill in your name, email, and password to continue.");
@@ -112,22 +109,46 @@ async function handleSubmit(e) {
       return;
     }
     setError("");
+    setBusy(true);
+    setRememberMe(true);
 
+    const address = email.trim();
     const { data, error: authError } = await supabase.auth.signUp({
-      email,
+      email: address,
       password,
       options: {
-        data: { full_name: fullName },
+        data: { full_name: fullName.trim() },
+        emailRedirectTo: `${window.location.origin}/login`,
       },
     });
+    setBusy(false);
 
     if (authError) {
-      setError(authError.message);
+      setError(authMessage(authError));
+      return;
+    }
+    // No session means the email has to be confirmed before they can log in.
+    if (!data?.session) {
+      setConfirmEmail(address);
       return;
     }
 
     onSignup?.(data);
   }
+
+  async function handleResend() {
+    setError("");
+    setBusy(true);
+    const { error: authError } = await supabase.auth.resend({
+      type: "signup",
+      email: confirmEmail,
+      options: { emailRedirectTo: `${window.location.origin}/login` },
+    });
+    setBusy(false);
+    if (authError) setError(authMessage(authError));
+    else setResent(true);
+  }
+
   return (
     <AuthLayout
       children={{
@@ -164,7 +185,30 @@ async function handleSubmit(e) {
             />
           </>
         ),
-        form: (
+        form: confirmEmail ? (
+          <>
+            <h2 className="text-[26px] font-semibold text-[#2A2A25]">Check your email</h2>
+            <p className="mt-2 text-sm leading-relaxed text-[#6B6B62]">
+              We sent a link to <b className="font-medium text-[#2A2A25]">{confirmEmail}</b>. Open it to confirm your
+              account, then you can start creating ads. If it isn't there in a few minutes, check your spam folder.
+            </p>
+            {error && <p role="alert" className="mt-4 text-sm text-[#B3462F]">{error}</p>}
+            <button
+              type="button"
+              onClick={handleResend}
+              disabled={busy || resent}
+              className="mt-6 w-full rounded-xl border border-[#DFDACB] bg-white py-2.5 text-sm font-medium text-[#3B3B34] hover:bg-[#F6F3E9] disabled:opacity-60"
+            >
+              {resent ? "Sent again" : busy ? "Sending..." : "Send it again"}
+            </button>
+            <p className="mt-6 text-center text-sm text-[#6B6B62]">
+              Already have an account?{" "}
+              <button type="button" onClick={onNavigateToLogin} className="font-medium text-[#3E5C43] hover:underline">
+                Log in
+              </button>
+            </p>
+          </>
+        ) : (
           <>
             <h2 className="text-[26px] font-semibold text-[#2A2A25]">
               Create your <span className="text-[#3E5C43]">account</span>
@@ -285,48 +329,17 @@ async function handleSubmit(e) {
                 </div>
               </div>
 
-              {error && <p className="text-sm text-[#B3462F]">{error}</p>}
+              {error && <p role="alert" className="text-sm text-[#B3462F]">{error}</p>}
 
               <button
                 type="submit"
-                className="mt-1 flex items-center justify-center gap-2 rounded-xl bg-[#2E4A34] py-3 text-[15px] font-medium text-white transition hover:bg-[#253C2A]"
+                disabled={busy}
+                className="mt-1 flex items-center justify-center gap-2 rounded-xl bg-[#2E4A34] py-3 text-[15px] font-medium text-white transition hover:bg-[#253C2A] disabled:opacity-60"
               >
-                Create account
+                {busy ? "Creating account..." : "Create account"}
                 <span aria-hidden="true">&rarr;</span>
               </button>
             </form>
-
-            <div className="my-5 flex items-center gap-3 text-xs text-[#B3B0A2]">
-              <div className="h-px flex-1 bg-[#E4E0D2]" />
-              or sign up with
-              <div className="h-px flex-1 bg-[#E4E0D2]" />
-            </div>
-
-            <div className="flex flex-col gap-2.5">
-              <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onSignup?.({ provider: "google" })}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#DFDACB] bg-white py-2.5 text-sm font-medium text-[#3B3B34] hover:bg-[#F6F3E9]"
-                >
-                  Google
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSignup?.({ provider: "apple" })}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#DFDACB] bg-white py-2.5 text-sm font-medium text-[#3B3B34] hover:bg-[#F6F3E9]"
-                >
-                  Apple
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => onSignup?.({ provider: "facebook" })}
-                className="flex items-center justify-center gap-2 rounded-xl border border-[#DFDACB] bg-white py-2.5 text-sm font-medium text-[#3B3B34] hover:bg-[#F6F3E9]"
-              >
-                Continue with Facebook
-              </button>
-            </div>
 
             <p className="mt-6 text-center text-sm text-[#8A897E]">
               Already have an account?{" "}

@@ -5,6 +5,7 @@ import React from "react";
 export const AI_STATUS = {
   ai_approved: { label: "AI Approved", className: "bg-[#E4E9DD] text-[#3E5C43]" },
   ai_needs_revision: { label: "AI: Needs Revision", className: "bg-[#FBE8CF] text-[#B3712F]" },
+  ai_review_failed: { label: "AI Review Failed", className: "bg-[#EFEAE3] text-[#7A6F66]" },
 };
 
 export const USER_STATUS = {
@@ -15,6 +16,7 @@ export const USER_STATUS = {
 };
 
 export function aiStatusOf(asset) {
+  if (asset?.review?.error) return "ai_review_failed";
   if (asset?.ai_status) return asset.ai_status;
   return asset?.review?.verdict === "APPROVED" ? "ai_approved" : "ai_needs_revision";
 }

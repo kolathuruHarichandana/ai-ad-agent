@@ -156,9 +156,10 @@ export default function ImageAdReview({ versions, copy, isGenerating, generateEr
         )}
       </div>
 
-      <div className="flex flex-col gap-5 md:flex-row">
+      <div className="@container">
+      <div className="flex flex-col gap-5 @lg:flex-row">
         {/* Image preview */}
-        <div className="w-full shrink-0 md:w-[300px]">
+        <div className="mx-auto w-full max-w-[300px] shrink-0 @lg:mx-0 @lg:w-[220px] @2xl:w-[300px]">
           <button onClick={() => setLightbox(asset)} className="group relative block w-full overflow-hidden rounded-2xl border border-[#E7E2D3] bg-[#EFEAD9]">
             <img src={asset.image_url} alt={`Ad image version ${asset.version || 1}`} className="aspect-[9/16] w-full object-cover transition group-hover:scale-[1.01]" />
             <span className="absolute bottom-2 right-2 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-medium text-[#3B3B34] opacity-0 transition group-hover:opacity-100">
@@ -195,6 +196,11 @@ export default function ImageAdReview({ versions, copy, isGenerating, generateEr
             <StatusBadge kind="user" status={userStatus} />
           </div>
 
+          {aiStatus === "ai_review_failed" && (
+            <p className="mt-3 rounded-lg bg-[#EFEAE3] px-3 py-2 text-xs text-[#6B6B62]">
+              <b>The AI couldn't review this image</b>, so there are no scores. Look at it yourself and decide below.
+            </p>
+          )}
           <div className="mt-3 flex items-center justify-between rounded-xl bg-[#F3EFE3] px-3.5 py-2.5">
             <span className="text-sm font-medium text-[#3B3B34]">AI Quality Score</span>
             <span className="text-xl font-semibold text-[#2A2A25]">
@@ -203,7 +209,7 @@ export default function ImageAdReview({ versions, copy, isGenerating, generateEr
             </span>
           </div>
 
-          <div className="mt-3 grid grid-cols-1 gap-x-5 gap-y-2.5 sm:grid-cols-2">
+          <div className="mt-3 grid grid-cols-1 gap-x-5 gap-y-2.5 @xs:grid-cols-2 @lg:grid-cols-1 @xl:grid-cols-2">
             {CRITERIA.filter(([key]) => review[key] != null).map(([key, label]) => (
               <ScoreBar key={key} label={label} value={review[key]} />
             ))}
@@ -239,13 +245,15 @@ export default function ImageAdReview({ versions, copy, isGenerating, generateEr
         </div>
       </div>
 
+      </div>
+
       {/* Human approval */}
       <div className="mt-5 border-t border-[#EDE8D9] pt-4">
         {userStatus === "awaiting_user" ? (
           <div>
             <p className="text-sm font-semibold text-[#2A2A25]">Are you happy with this advertisement?</p>
             <p className="mt-0.5 text-xs text-[#8A897E]">
-              {aiStatus === "ai_approved" ? "The AI reviewer approved it, but the final decision is yours." : "The AI reviewer suggests revising it. The final decision is yours."}
+              {aiStatus === "ai_approved" ? "The AI reviewer approved it, but the final decision is yours." : aiStatus === "ai_review_failed" ? "The final decision is yours." : "The AI reviewer suggests revising it. The final decision is yours."}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button

@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import AuthLayout, { SparkleIcon, FeatureRow } from "../components/AuthLayout";
+import { Link } from "react-router-dom";
 import { supabase } from "../supabaseClient";
+import { authMessage, emailLink, setRememberMe } from "../lib/auth";
 
 function MailIcon() {
   return (
@@ -66,7 +68,10 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
-  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(
+    emailLink.failed ? "That email link has expired or was already used. Log in, or ask for a new link." : ""
+  );
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -75,14 +80,17 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
       return;
     }
     setError("");
+    setBusy(true);
+    setRememberMe(remember);
 
     const { data, error: authError } = await supabase.auth.signInWithPassword({
-      email,
+      email: email.trim(),
       password,
     });
+    setBusy(false);
 
     if (authError) {
-      setError(authError.message);
+      setError(authMessage(authError));
       return;
     }
 
@@ -117,7 +125,7 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
             <FeatureRow
               icon={<ImageIcon />}
               title="Image and video ads"
-              description="Professional image ads and 30-60s video ads that convert."
+              description="Professional image ads and 20-30s video ads that convert."
             />
             <FeatureRow
               icon={<HeartIcon />}
@@ -183,7 +191,7 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
                 </div>
               </div>
 
-              {error && <p className="text-sm text-[#B3462F]">{error}</p>}
+              {error && <p role="alert" className="text-sm text-[#B3462F]">{error}</p>}
 
               <div className="flex items-center justify-between text-sm">
                 <label className="flex items-center gap-2 text-[#6B6B62]">
@@ -195,49 +203,20 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
                   />
                   Remember me
                 </label>
-                <button type="button" className="font-medium text-[#3E5C43] hover:underline">
+                <Link to="/forgot-password" className="font-medium text-[#3E5C43] hover:underline">
                   Forgot password?
-                </button>
+                </Link>
               </div>
 
               <button
                 type="submit"
-                className="mt-1 flex items-center justify-center gap-2 rounded-xl bg-[#2E4A34] py-3 text-[15px] font-medium text-white transition hover:bg-[#253C2A]"
+                disabled={busy}
+                className="mt-1 flex items-center justify-center gap-2 rounded-xl bg-[#2E4A34] py-3 text-[15px] font-medium text-white transition hover:bg-[#253C2A] disabled:opacity-60"
               >
-                Log in
+                {busy ? "Logging in..." : "Log in"}
                 <span aria-hidden="true">&rarr;</span>
               </button>
             </form>
-
-            <div className="my-6 flex items-center gap-3 text-xs text-[#B3B0A2]">
-              <div className="h-px flex-1 bg-[#E4E0D2]" />
-              or continue with
-              <div className="h-px flex-1 bg-[#E4E0D2]" />
-            </div>
-
-            <div className="flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={() => onLogin?.({ provider: "google" })}
-                className="flex items-center justify-center gap-2 rounded-xl border border-[#DFDACB] bg-white py-2.5 text-sm font-medium text-[#3B3B34] hover:bg-[#F6F3E9]"
-              >
-                Continue with Google
-              </button>
-              <button
-                type="button"
-                onClick={() => onLogin?.({ provider: "apple" })}
-                className="flex items-center justify-center gap-2 rounded-xl border border-[#DFDACB] bg-white py-2.5 text-sm font-medium text-[#3B3B34] hover:bg-[#F6F3E9]"
-              >
-                Continue with Apple
-              </button>
-              <button
-                type="button"
-                onClick={() => onLogin?.({ provider: "facebook" })}
-                className="flex items-center justify-center gap-2 rounded-xl border border-[#DFDACB] bg-white py-2.5 text-sm font-medium text-[#3B3B34] hover:bg-[#F6F3E9]"
-              >
-                Continue with Facebook
-              </button>
-            </div>
 
             <p className="mt-6 text-center text-sm text-[#8A897E]">
               Don't have an account?{" "}

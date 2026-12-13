@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
+import { useOutletContext } from "react-router-dom";
 import ImageAdReview from "../components/ImageAdReview";
+import { VideoAdsSection } from "../components/video/VideoAdReview";
 
 function SparkleIcon({ className = "" }) {
   return (
@@ -84,6 +86,12 @@ function VariantCard({
   onImproveImage,
   onImageStatus,
   onDeleteImage,
+  campaignId,
+  formInputs,
+  openVideo,
+  videos,
+  onVideosChange,
+  videosError,
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -174,6 +182,8 @@ function VariantCard({
           <button onClick={() => onGenerateImage(index)} className="shrink-0 font-medium underline">Try Again</button>
         </div>
       ) : null}
+
+      <VideoAdsSection campaignId={campaignId} variantIndex={index} copy={variant} formInputs={formInputs} autoOpen={openVideo} videos={videos} onVideosChange={onVideosChange} loadError={videosError} />
     </div>
   );
 }
@@ -211,14 +221,23 @@ export default function ResultsPage({
   onBack,
   onRegenerateVariant,
   onRegenerateAll,
+  onSave,
   onGenerateImageAd,
   fetchImageAssets,
   updateImageStatus,
   deleteImageAsset,
+  openVideo = false,
 }) {
+  const { videoApi } = useOutletContext();
   const [variants, setVariants] = useState(result?.copy_variants || []);
-  const [review, setReview] = useState(result?.review || {});
-  const [approved, setApproved] = useState(result?.approved);
+  const review = result?.review || {};
+  const approved = result?.approved;
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [videos, setVideos] = useState([]); // every video version of this campaign
+  const [videosError, setVideosError] = useState(null);
+  const [pendingLists, setPendingLists] = useState(result?.campaign_id == null ? 0 : 2); // images + videos still loading
   const [regeneratingIndex, setRegeneratingIndex] = useState(null);
   const [variantErrors, setVariantErrors] = useState({});
   const [regeneratingAll, setRegeneratingAll] = useState(false);
@@ -232,13 +251,34 @@ export default function ResultsPage({
   useEffect(() => {
     if (campaignId == null || !fetchImageAssets) return;
     let cancelled = false;
+    setPendingLists(2);
+    const finished = () => !cancelled && setPendingLists((n) => n - 1);
     fetchImageAssets(campaignId)
       .then((assets) => !cancelled && setImages(groupByVariant(assets)))
-      .catch(() => {});
+      .catch(() => !cancelled && setLoadError("Couldn't load this campaign's images. Refresh the page to try again."))
+      .finally(finished);
+    videoApi
+      .list(campaignId)
+      .then((rows) => !cancelled && setVideos(rows))
+      .catch((e) => !cancelled && setVideosError(e.message))
+      .finally(finished);
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [campaignId]);
+
+  async function handleSave() {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSave();
+    } catch (err) {
+      setSaveError(err.message || "Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   function replaceAsset(index, updated) {
     setImages((prev) => ({
@@ -303,11 +343,14 @@ export default function ResultsPage({
           next[index] = { ...response.variant, _score: response.review?.score };
           return next;
         });
+        if (campaignId != null && !response.saved) {
+          setVariantErrors((prev) => ({ ...prev, [index]: "This new copy couldn't be saved to your campaign, so it will be lost if you leave this page." }));
+        }
       } else {
-        setVariantErrors((prev) => ({ ...prev, [index]: "Couldn't regenerate this variant. Please try again." }));
+        setVariantErrors((prev) => ({ ...prev, [index]: response?.error || "Couldn't regenerate this variant. Please try again." }));
       }
     } catch (err) {
-      setVariantErrors((prev) => ({ ...prev, [index]: "Couldn't regenerate this variant. Please try again." }));
+      setVariantErrors((prev) => ({ ...prev, [index]: err.message || "Couldn't regenerate this variant. Please try again." }));
     } finally {
       setRegeneratingIndex(null);
     }
@@ -317,16 +360,9 @@ export default function ResultsPage({
     setRegeneratingAll(true);
     setAllError(null);
     try {
-      const response = await onRegenerateAll();
-      if (response?.copy_variants) {
-        setVariants(response.copy_variants);
-        setReview(response.review || {});
-        setApproved(response.approved);
-      } else {
-        setAllError("Couldn't regenerate. Please try again.");
-      }
+      await onRegenerateAll(); // opens the new campaign
     } catch (err) {
-      setAllError("Couldn't regenerate. Please try again.");
+      setAllError(err.message || "Couldn't regenerate. Please try again.");
     } finally {
       setRegeneratingAll(false);
     }
@@ -349,6 +385,7 @@ export default function ResultsPage({
             <button
               onClick={handleRegenerateAll}
               disabled={regeneratingAll}
+              title="Writes a new set as a new campaign. This one is kept."
               className="flex items-center gap-1.5 rounded-lg border border-[#DFDACB] bg-white px-3 py-1.5 text-xs font-medium text-[#3B3B34] transition hover:bg-[#F6F3E9] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <RefreshIcon spinning={regeneratingAll} />
@@ -364,6 +401,21 @@ export default function ResultsPage({
           {approved ? "Approved by AI Reviewer" : "Needs Review"}
         </span>
       </div>
+
+      {result?.regenerated && (
+        <p className="mb-4 rounded-lg bg-[#E4E9DD] px-3 py-2 text-xs text-[#3E5C43]">This is a new campaign. Your previous copy, images and videos are still in Campaigns.</p>
+      )}
+      {onSave && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F0C9A8] bg-[#FBEEE0] px-3 py-2 text-xs text-[#9C5A2E]" role="alert">
+          <span>This copy couldn't be saved to your campaigns, so images and videos can't be attached to it yet. {saveError}</span>
+          <button onClick={handleSave} disabled={saving} className="shrink-0 font-medium underline disabled:opacity-60">
+            {saving ? "Saving..." : "Save again"}
+          </button>
+        </div>
+      )}
+      {loadError && <p className="mb-4 rounded-lg border border-[#F0C9A8] bg-[#FBEEE0] px-3 py-2 text-xs text-[#9C5A2E]">{loadError}</p>}
+
+      {pendingLists > 0 && <p className="mb-4 text-xs text-[#8A897E]" role="status">Loading your images and videos...</p>}
 
       {!result ? (
         <div className="rounded-[24px] border border-[#E7E2D3] bg-white/80 p-8 text-center text-sm text-[#8A897E]">
@@ -389,7 +441,13 @@ export default function ResultsPage({
                   onDeleteImage={handleDeleteImage}
                   isGeneratingImage={!!generatingImages[i]}
                   imageError={imageErrors[i]}
-                  canGenerateImage={!!onGenerateImageAd}
+                  canGenerateImage={!!onGenerateImageAd && campaignId != null}
+                  campaignId={campaignId}
+                  formInputs={formInputs}
+                  openVideo={openVideo && i === 0}
+                  videos={videos}
+                  onVideosChange={setVideos}
+                  videosError={videosError}
                 />
               ))}
             </div>
@@ -400,18 +458,24 @@ export default function ResultsPage({
             <div className="rounded-[20px] border border-[#E7E2D3] bg-white/80 p-5 shadow-[0_1px_3px_rgba(60,50,30,0.04)]">
               <div className="mb-4 flex items-center gap-2">
                 {approved ? <CheckBadge /> : <AlertBadge />}
-                <span className="text-sm font-medium text-[#2A2A25]">{approved ? "Approved" : "Needs Revision"}</span>
+                <span className="text-sm font-medium text-[#2A2A25]">{approved ? "Approved" : review.error ? "AI Review Failed" : "Needs Revision"}</span>
               </div>
               <div className="mb-4 flex items-center justify-between rounded-xl bg-[#F6F3E9] px-3 py-2.5">
                 <span className="text-sm font-medium text-[#3B3B34]">Quality Score</span>
                 <span className="text-lg font-semibold text-[#2A2A25]">{review.score ?? "—"}/100</span>
               </div>
+              {review.error ? (
+                <p className="rounded-lg bg-[#EFEAE3] px-3 py-2 text-xs text-[#6B6B62]">
+                  <b>The AI couldn't review this copy</b>, so there are no scores. Reason: {review.error}
+                </p>
+              ) : (
               <div className="flex flex-col gap-2.5">
                 <ScoreBar label="Hook Strength" value={review.hook_strength ?? 0} />
                 <ScoreBar label="Tone Fit" value={review.tone_fit ?? 0} />
                 <ScoreBar label="Compliance" value={review.compliance ?? 0} />
                 <ScoreBar label="CTA Clarity" value={review.cta_clarity ?? 0} />
               </div>
+              )}
               <div className="mt-4 border-t border-[#EDE8D9] pt-4">
                 <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#B3B0A2]">Reviewer Feedback</p>
                 <p className="text-sm leading-relaxed text-[#3B3B34]">{review.feedback}</p>

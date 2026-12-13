@@ -47,12 +47,13 @@ export default function AppLayout({ user, onLogout, outletContext }) {
 
       <button
         onClick={() => setMobileNavOpen(true)}
+        aria-label="Open menu"
         className="fixed left-4 top-4 z-30 flex h-9 w-9 items-center justify-center rounded-full border border-[#E4E0D2] bg-white/80 text-[#3B3B34] shadow-sm lg:hidden"
       >
         <MenuIcon />
       </button>
 
-      <main className="h-screen min-w-0 flex-1 overflow-y-auto p-5 sm:p-8">
+      <main className="h-screen min-w-0 flex-1 overflow-y-auto p-5 pt-16 sm:p-8 sm:pt-16 lg:pt-8">
         <Outlet context={outletContext} />
       </main>
     </div>

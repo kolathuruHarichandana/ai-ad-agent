@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { TrashIcon } from "../components/imageStatus";
 
 function SparkleIcon({ className = "" }) {
   return (
@@ -43,10 +45,27 @@ const STATUSES = ["All", "Completed", "Draft"];
 
 export default function CampaignsPage() {
   const navigate = useNavigate();
-  const { campaigns = [], campaignsLoading, campaignsError } = useOutletContext();
+  const { campaigns = [], campaignsLoading, campaignsError, onDeleteCampaign } = useOutletContext();
   const [search, setSearch] = useState("");
   const [platformFilter, setPlatformFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
+
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+
+  async function handleDelete() {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDeleteCampaign(confirmDelete.id);
+      setConfirmDelete(null);
+    } catch (err) {
+      setDeleteError(err.message || "Couldn't delete this campaign. Please try again.");
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   const filtered = campaigns.filter((c) => {
     const matchesSearch =
@@ -111,10 +130,10 @@ export default function CampaignsPage() {
         ) : (
           <div className="flex flex-col divide-y divide-[#EDE8D9]">
             {filtered.map((c) => (
+              <div key={c.id} className="flex items-center gap-1">
               <button
-                key={c.id}
                 onClick={() => navigate(`/campaigns/${c.id}`)}
-                className="flex w-full flex-col gap-2 py-3.5 text-left transition-colors hover:bg-[#FAF8F1] sm:flex-row sm:items-center sm:justify-between sm:rounded-lg sm:px-2"
+                className="flex min-w-0 flex-1 flex-col gap-2 py-3.5 text-left transition-colors hover:bg-[#FAF8F1] sm:flex-row sm:items-center sm:justify-between sm:rounded-lg sm:px-2"
               >
                 <div className="flex items-center gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#E4E9DD] text-sm font-semibold text-[#3E5C43]">
@@ -134,13 +153,36 @@ export default function CampaignsPage() {
                     <span className="text-xs font-medium text-[#3B3B34]">{c.review.score}/100</span>
                   )}
                   <StatusBadge status={c.approved ? "Completed" : "Draft"} />
-                  <span className="text-xs text-[#B3B0A2]">{timeAgo(c.created_at)}</span>
+                  <span className="whitespace-nowrap text-xs text-[#B3B0A2]">{timeAgo(c.created_at)}</span>
                 </div>
               </button>
+              <button
+                onClick={() => {
+                  setDeleteError(null);
+                  setConfirmDelete(c);
+                }}
+                aria-label={`Delete campaign: ${c.brief?.slice(0, 60)}`}
+                title="Delete campaign"
+                className="shrink-0 rounded-lg p-2 text-[#B4532A] transition hover:bg-[#FBEEE0]"
+              >
+                <TrashIcon />
+              </button>
+              </div>
             ))}
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={!!confirmDelete}
+        title="Delete this campaign?"
+        message={`This permanently deletes "${(confirmDelete?.brief || "").slice(0, 60)}" with all of its ad copy, image ads and video ads. This can't be undone.`}
+        confirmLabel="Delete campaign"
+        busy={deleting}
+        error={deleteError}
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmDelete(null)}
+      />
     </div>
   );
 }

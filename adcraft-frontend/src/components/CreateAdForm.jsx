@@ -76,12 +76,18 @@ const WORKFLOW_STEPS = [
   { key: "review", label: "Reviewing for compliance", sub: "AI compliance and brand safety check", Icon: ShieldIcon },
 ];
 
+const FORMATS = [
+  { key: "text", label: "Text Ad Copy" },
+  { key: "video", label: "Video Ad" },
+];
+
 export default function CreateAdForm({ onGenerate, onGenerated }) {
   const navigate = useNavigate();
   const [brief, setBrief] = useState("");
   const [platform, setPlatform] = useState("Instagram");
   const [niche, setNiche] = useState("");
   const [focus, setFocus] = useState("");
+  const [format, setFormat] = useState("text");
   const [isGenerating, setIsGenerating] = useState(false);
   const [stepIndex, setStepIndex] = useState(-1);
   const [generationError, setGenerationError] = useState(null);
@@ -120,7 +126,7 @@ export default function CreateAdForm({ onGenerate, onGenerated }) {
 
     if (result) {
       onGenerated?.(result, { brief, platform, niche, focus });
-      navigate("/results");
+      navigate("/results", { state: { openVideo: format === "video" } });
     }
   }
 
@@ -196,17 +202,28 @@ export default function CreateAdForm({ onGenerate, onGenerated }) {
           <div>
             <p className="mb-1.5 text-sm font-medium text-[#3B3B34]">Output Format</p>
             <div className="flex flex-wrap gap-2">
-              <span className="flex items-center gap-1.5 rounded-lg border border-[#3E5C43] bg-[#E4E9DD] px-3 py-1.5 text-xs font-medium text-[#3E5C43]">
-                Text Ad Copy (Live)
-                <span className="h-1.5 w-1.5 rounded-full bg-[#3E5C43]" />
-              </span>
-              <span className="flex items-center gap-1.5 rounded-lg border border-[#EAE5D6] bg-[#F6F3E9]/60 px-3 py-1.5 text-xs font-medium text-[#B3B0A2] opacity-70">
-                Video Ad <span className="text-[10px]">Coming soon</span>
-              </span>
+              {FORMATS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  aria-pressed={format === f.key}
+                  disabled={isGenerating}
+                  onClick={() => setFormat(f.key)}
+                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed ${
+                    format === f.key ? "border-[#3E5C43] bg-[#E4E9DD] text-[#3E5C43]" : "border-[#DFDACB] bg-white text-[#6B6B62] hover:bg-[#F6F3E9]"
+                  }`}
+                >
+                  {f.label}
+                  {format === f.key && <span className="h-1.5 w-1.5 rounded-full bg-[#3E5C43]" />}
+                </button>
+              ))}
               <span className="flex items-center gap-1.5 rounded-lg border border-[#EAE5D6] bg-[#F6F3E9]/60 px-3 py-1.5 text-xs font-medium text-[#B3B0A2] opacity-70">
                 Multi-format <span className="text-[10px]">Coming soon</span>
               </span>
             </div>
+            {format === "video" && (
+              <p className="mt-2 text-xs text-[#6B6B62]">AI writes your ad copy first, then you add your own clips and photos to make the video.</p>
+            )}
           </div>
 
           {generationError && (
@@ -232,10 +249,11 @@ export default function CreateAdForm({ onGenerate, onGenerated }) {
             ) : (
               <>
                 <SparkleIcon className="h-4 w-4" />
-                Generate Ad Copy
+                {format === "video" ? "Write Copy & Create Video" : "Generate Ad Copy"}
               </>
             )}
           </button>
+          {!brief.trim() && <p className="-mt-2 text-center text-xs text-[#8A897E]">Describe your product or offer above to start.</p>}
         </form>
       </div>
 

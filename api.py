@@ -1,17 +1,25 @@
 from fastapi import FastAPI, Depends, Header, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Dict, Literal
 from datetime import datetime, timezone
 from graph import build_graph
 from nodes.regenerate import regenerate_variant
+from nodes.image_generator import ImageGenerationError
 from nodes.image_pipeline import run_image_ad_pipeline
+import usage
+from video.routes import delete_video, router as video_router
 from supabase import create_client
+import json
+import logging
 import os
 import uuid
 from dotenv import load_dotenv
 
 load_dotenv()
+log = logging.getLogger("adcraft.api")
 
 supabase_url = os.getenv("SUPABASE_URL")
 supabase_service_key = os.getenv("SUPABASE_SERVICE_KEY")
@@ -23,49 +31,108 @@ supabase_admin = (
 
 app = FastAPI()
 
+MAX_BODY_BYTES = 1024 * 1024  # plain JSON requests; large video uploads have their own limit
+
+
+class SafeErrors:
+    """Turns unexpected crashes into a normal JSON answer. It sits inside the CORS layer, so the
+    browser can read the answer instead of reporting that the backend can't be reached."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        size = dict(scope["headers"]).get(b"content-length", b"0")
+        if scope["path"] != "/video-ads/upload-large" and size.isdigit() and int(size) > MAX_BODY_BYTES:
+            return await JSONResponse({"detail": "That request is too large."}, 413)(scope, receive, send)
+        started = False
+
+        async def tracked_send(message):
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracked_send)
+        except Exception:
+            log.exception("Unexpected error on %s", scope["path"])
+            if started:
+                raise
+            await JSONResponse({"detail": "Something went wrong on the server. Please try again."}, 500)(scope, receive, send)
+
+
+app.add_middleware(SafeErrors)  # added first, so it runs inside the CORS layer
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=[o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    """Says which field is wrong without sending the rejected text back."""
+    return JSONResponse({"detail": [{"loc": [str(x) for x in e["loc"]], "msg": e["msg"]} for e in exc.errors()]}, 422)
+
+
 agent = build_graph()
 
-
-class AdRequest(BaseModel):
-    brief: str
-    platform: str
-    niche: str = ""
-    focus: str = ""
+# Phase 5 video ads live in their own package (video/), separate from text and image.
+app.include_router(video_router)
 
 
-class RegenerateRequest(BaseModel):
-    brief: str
-    platform: str
-    niche: str = ""
-    focus: str = ""
+class BriefFields(BaseModel):
+    """Limits keep one request from using up a large amount of AI quota."""
+    brief: str = Field(max_length=5000)
+    platform: str = Field(min_length=1, max_length=50)
+    niche: str = Field("", max_length=200)
+
+    @field_validator("brief")
+    @classmethod
+    def brief_not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("Describe your product or offer first.")
+        return value
+
+
+def _short_copy(variant: Optional[Dict]) -> Optional[Dict]:
+    if variant is not None and len(json.dumps(variant)) > 10000:
+        raise ValueError("This ad copy is too long.")
+    return variant
+
+
+class AdRequest(BriefFields):
+    focus: str = Field("", max_length=1000)
+
+
+class RegenerateRequest(BriefFields):
+    focus: str = Field("", max_length=1000)
     variant_index: Optional[int] = None
     current_variant: Optional[Dict] = None
-    review_feedback: Optional[str] = None
+    review_feedback: Optional[str] = Field(None, max_length=5000)
+    campaign_id: Optional[str] = None  # when set, the new copy is saved to this campaign
+
+    _copy_size = field_validator("current_variant")(_short_copy)
 
 
-class ImageAdRequest(BaseModel):
-    brief: str
-    platform: str
-    niche: str = ""
+class ImageAdRequest(BriefFields):
     variant: Dict
     variant_index: int
     campaign_id: Optional[str] = None
     user_id: Optional[str] = None      # ignored: the user comes from the login token
     parent_id: Optional[str] = None    # set when improving an existing image version
-    user_feedback: Optional[str] = None
+    user_feedback: Optional[str] = Field(None, max_length=2000)
+
+    _copy_size = field_validator("variant")(_short_copy)
 
 
 class ImageStatusRequest(BaseModel):
     status: Literal["awaiting_user", "user_approved", "changes_requested", "rejected"]
-    feedback: Optional[str] = None
+    feedback: Optional[str] = Field(None, max_length=2000)
 
 
 BUCKET = "ad-images"
@@ -109,6 +176,45 @@ def _owned_asset(asset_id: str, user_id: str) -> Dict:
     return rows[0]
 
 
+def _owned_campaign(campaign_id: str, user_id: str) -> Dict:
+    """The campaign row if it belongs to this user; 404 otherwise."""
+    try:
+        rows = supabase_admin.table("campaigns").select("*").eq("id", campaign_id).eq("user_id", user_id).limit(1).execute().data
+    except Exception:
+        rows = []
+    if not rows:
+        raise HTTPException(404, "Campaign not found.")
+    return rows[0]
+
+
+def _ai_error(e: Exception) -> str:
+    """A reason the user can act on. The full error goes to the server log, never to the browser."""
+    log.error("AI request failed", exc_info=e)
+    if isinstance(e, ImageGenerationError):
+        return "The image service couldn't make an image right now. Please try again in a minute."
+    text = str(e)
+    if "RESOURCE_EXHAUSTED" in text or "429" in text:
+        return "The AI usage limit was reached. Please try again later."
+    if "UNAVAILABLE" in text or "503" in text or "overloaded" in text:
+        return "The AI is overloaded right now. Please try again in a minute."
+    if "API key" in text or "API_KEY" in text or "PERMISSION_DENIED" in text:
+        return "The AI refused the request. Check the API key on the server."
+    if isinstance(e, json.JSONDecodeError):
+        return "The AI's answer couldn't be read. Please try again."
+    return "The AI request failed. Please try again."
+
+
+# The reviewers return this feedback, with every score at 0, when Gemini's answer was unreadable.
+UNREADABLE_REVIEWS = ("Reviewer response could not be parsed.", "Image review response could not be parsed.")
+
+
+def _honest_review(review: Optional[Dict]) -> Dict:
+    """A review that never happened must not look like a score of 0."""
+    if review and review.get("feedback") not in UNREADABLE_REVIEWS:
+        return review
+    return {"verdict": None, "error": "The AI reviewer's answer couldn't be read.", "suggestions": []}
+
+
 def _next_version(user_id: str, campaign_id: Optional[str], variant_index: int, parent: Optional[Dict]) -> int:
     if campaign_id:
         rows = (supabase_admin.table("image_assets").select("version")
@@ -136,7 +242,7 @@ def _improvement_brief(parent: Dict, user_feedback: Optional[str]) -> str:
 
 
 @app.post("/generate-ad")
-def generate_ad(request: AdRequest):
+def generate_ad(request: AdRequest, user_id: str = Depends(current_user_id)):
     combined_brief = request.brief
     if request.focus:
         combined_brief += f" Focus on: {request.focus}."
@@ -154,22 +260,36 @@ def generate_ad(request: AdRequest):
         "research_notes": None,
     }
 
-    final_state = agent.invoke(initial_state)
+    give_back = usage.take(user_id, "text")
+    try:
+        final_state = agent.invoke(initial_state)
+    except Exception as e:
+        give_back()
+        raise HTTPException(502, _ai_error(e))
+    if not final_state.get("copy_variants"):
+        give_back()
+        raise HTTPException(502, "The AI didn't return any ad copy. Please try again.")
 
     return {
         "copy_variants": final_state["copy_variants"],
-        "review": final_state["review"],
+        "review": _honest_review(final_state["review"]),
         "approved": final_state["approved"],
         "revisions_used": final_state["revision_count"],
     }
 
 
 @app.post("/regenerate-ad")
-def regenerate_ad(request: RegenerateRequest):
+def regenerate_ad(request: RegenerateRequest, user_id: str = Depends(current_user_id)):
+    if request.campaign_id:
+        variants = _owned_campaign(request.campaign_id, user_id).get("copy_variants") or []
+        if request.variant_index is None or not 0 <= request.variant_index < len(variants):
+            raise HTTPException(400, "That copy variant isn't part of this campaign.")
+
     combined_brief = request.brief
     if request.focus:
         combined_brief += f" Focus on: {request.focus}."
 
+    give_back = usage.take(user_id, "text")
     try:
         variant, review = regenerate_variant(
             brief=combined_brief,
@@ -178,9 +298,44 @@ def regenerate_ad(request: RegenerateRequest):
             current_variant=request.current_variant,
             feedback=request.review_feedback,
         )
-        return {"success": True, "variant": variant, "review": review}
     except Exception as e:
-        return {"success": False, "error": str(e)}
+        give_back()
+        return {"success": False, "error": _ai_error(e)}
+
+    score = (review or {}).get("score")
+    saved = False
+    if request.campaign_id:
+        try:
+            # Read the row again: another variant may have been regenerated meanwhile.
+            variants = list(_owned_campaign(request.campaign_id, user_id)["copy_variants"])
+            variants[request.variant_index] = {**variant, "_score": score} if score is not None else variant
+            saved = bool(supabase_admin.table("campaigns").update({"copy_variants": variants})
+                         .eq("id", request.campaign_id).eq("user_id", user_id).execute().data)
+        except Exception:
+            log.exception("Saving regenerated copy failed")
+    return {"success": True, "variant": variant, "review": review, "saved": saved}
+
+
+@app.delete("/campaigns/{campaign_id}")
+def delete_campaign(campaign_id: str, user_id: str = Depends(current_user_id)):
+    """Deletes a campaign with its images, videos and their files. The campaign row goes last,
+    so if anything fails the user still sees the campaign and can try again."""
+    campaign = _owned_campaign(campaign_id, user_id)
+    deleted = {}
+    for table, remove in (("image_assets", delete_image), ("video_assets", delete_video)):
+        try:
+            rows = supabase_admin.table(table).select("id").eq("user_id", user_id).eq("campaign_id", str(campaign["id"])).execute().data
+        except Exception:
+            raise HTTPException(502, "Couldn't check what belongs to this campaign. Please try again.")
+        for row in rows:
+            remove(row["id"], user_id)
+        deleted[table] = len(rows)
+    try:
+        supabase_admin.table("campaigns").delete().eq("id", campaign["id"]).eq("user_id", user_id).execute()
+    except Exception:
+        log.exception("Deleting campaign failed")
+        raise HTTPException(500, "Its images and videos were deleted, but the campaign itself couldn't be. Please try again.")
+    return {"success": True, "deleted_id": campaign["id"], "images": deleted["image_assets"], "videos": deleted["video_assets"]}
 
 
 @app.post("/generate-image-ad")
@@ -197,6 +352,11 @@ def generate_image_ad(request: ImageAdRequest, user_id: str = Depends(current_us
         # Improving an existing version: keep it, record the request on it,
         # and create a NEW version linked to it.
         parent = _owned_asset(request.parent_id, user_id)
+    elif campaign_id:
+        _owned_campaign(campaign_id, user_id)
+
+    give_back = usage.take(user_id, "image")
+    if parent:
         campaign_id = parent.get("campaign_id")
         variant_index = parent.get("variant_index") if parent.get("variant_index") is not None else variant_index
         feedback_text = (request.user_feedback or "").strip() or None
@@ -216,14 +376,18 @@ def generate_image_ad(request: ImageAdRequest, user_id: str = Depends(current_us
             initial_feedback=initial_feedback,
         )
     except Exception as e:
-        return {"success": False, "error": str(e)}
+        give_back()
+        return {"success": False, "error": _ai_error(e)}
+    review = _honest_review(review)
 
     ext = "png" if "png" in mime_type else "jpg"
     file_path = f"{user_id}/{uuid.uuid4()}.{ext}"
     try:
         supabase_admin.storage.from_(BUCKET).upload(file_path, image_bytes, {"content-type": mime_type})
-    except Exception as e:
-        return {"success": False, "error": f"Could not save the image: {e}"}
+    except Exception:
+        log.exception("Image upload failed")
+        give_back()
+        return {"success": False, "error": "The image was made but couldn't be saved. Please try again."}
     public_url = supabase_admin.storage.from_(BUCKET).get_public_url(file_path)
 
     try:
@@ -242,16 +406,19 @@ def generate_image_ad(request: ImageAdRequest, user_id: str = Depends(current_us
             "revisions_used": revisions_used,
             "version": _next_version(user_id, campaign_id, variant_index, parent),
             "parent_id": parent["id"] if parent else None,
-            "ai_status": "ai_approved" if review.get("verdict") == "APPROVED" else "ai_needs_revision",
+            # null = the AI review failed (review.error says why)
+            "ai_status": None if review.get("error") else "ai_approved" if review.get("verdict") == "APPROVED" else "ai_needs_revision",
             "user_status": "awaiting_user",  # AI approval never means user approval
         }).execute()
-    except Exception as e:
+    except Exception:
+        log.exception("Saving the image record failed")
+        give_back()
         # Don't leave an orphaned file in storage if the record couldn't be saved.
         try:
             supabase_admin.storage.from_(BUCKET).remove([file_path])
         except Exception:
             pass
-        return {"success": False, "error": f"Could not save the image record: {e}"}
+        return {"success": False, "error": "The image was made but its record couldn't be saved. Please try again."}
 
     return {
         "success": True,
@@ -269,8 +436,9 @@ def update_image_status(asset_id: str, request: ImageStatusRequest, user_id: str
         changes["user_feedback"] = request.feedback.strip() or None
     try:
         row = supabase_admin.table("image_assets").update(changes).eq("id", asset["id"]).execute()
-    except Exception as e:
-        raise HTTPException(500, f"Could not update the image status: {e}")
+    except Exception:
+        log.exception("Image status update failed")
+        raise HTTPException(500, "Couldn't save your decision. Please try again.")
     return {"success": True, "asset": row.data[0] if row.data else {**asset, **changes}}
 
 
@@ -289,15 +457,22 @@ def delete_image(asset_id: str, user_id: str = Depends(current_user_id)):
             # Removing a file that is already gone is not an error, so a retry
             # after a half-finished delete still succeeds.
             supabase_admin.storage.from_(BUCKET).remove([path])
-        except Exception as e:
-            raise HTTPException(502, f"Could not delete the image file, nothing was deleted. Please try again. ({e})")
+        except Exception:
+            log.exception("Deleting the image file failed")
+            raise HTTPException(502, "Couldn't delete the image file, so nothing was deleted. Please try again.")
 
     try:
         supabase_admin.table("image_assets").delete().eq("id", asset["id"]).eq("user_id", user_id).execute()
-    except Exception as e:
-        raise HTTPException(500, f"The image file was removed but its record could not be deleted. Please try again. ({e})")
+    except Exception:
+        log.exception("Deleting the image record failed")
+        raise HTTPException(500, "The image file was removed but its record couldn't be deleted. Please try again.")
 
     return {"success": True, "deleted_id": asset["id"]}
+
+
+@app.get("/usage")
+def my_usage(user_id: str = Depends(current_user_id)):
+    return usage.today(user_id)
 
 
 @app.get("/")

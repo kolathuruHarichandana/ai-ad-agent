@@ -17,7 +17,7 @@ if not api_key:
     print("ERROR: GOOGLE_API_KEY not found in .env")
     sys.exit(1)
 
-print(f"API key loaded: {api_key[:8]}...")
+print("API key loaded.")
 
 from google import genai
 from google.genai import types

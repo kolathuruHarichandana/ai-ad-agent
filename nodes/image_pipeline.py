@@ -1,8 +1,11 @@
+import logging
+
 from nodes.image_strategy import build_image_prompt
-from nodes.image_generator import generate_ad_image, ImageGenerationError
+from nodes.image_generator import generate_ad_image
 from nodes.image_review import review_ad_image
 
 MAX_REVISIONS = 2
+log = logging.getLogger("adcraft.image")
 
 
 def run_image_ad_pipeline(brief, platform, niche, variant, aspect_ratio="9:16", initial_feedback=None):
@@ -17,14 +20,25 @@ def run_image_ad_pipeline(brief, platform, niche, variant, aspect_ratio="9:16", 
     revisions_used = 0
 
     for attempt in range(MAX_REVISIONS + 1):
-        visual_prompt = build_image_prompt(brief, platform, niche, variant, feedback)
         try:
+            visual_prompt = build_image_prompt(brief, platform, niche, variant, feedback)
             image_bytes, mime_type = generate_ad_image(visual_prompt, aspect_ratio)
-        except ImageGenerationError:
+        except Exception:
             if best is None:
                 raise  # nothing to fall back to
+            log.exception("Image revision failed, keeping the best image so far")
             break
-        review = review_ad_image(image_bytes, mime_type, brief, platform, niche, variant)
+        try:
+            review = review_ad_image(image_bytes, mime_type, brief, platform, niche, variant)
+        except Exception:
+            # Never lose a finished image because its review failed. An earlier
+            # reviewed image wins; otherwise keep this one, honestly unscored.
+            log.exception("Image review failed")
+            if best is None:
+                revisions_used = attempt + 1
+                review = {"verdict": None, "error": "The AI reviewer couldn't be reached.", "suggestions": []}
+                best = (0, image_bytes, mime_type, review, visual_prompt)
+            break
         revisions_used = attempt + 1
 
         score = review.get("score") or 0

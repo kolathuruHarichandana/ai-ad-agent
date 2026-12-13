@@ -10,3 +10,4 @@ __pycache__/
 node_modules/
 dist/
 test_output*
+.video_work/

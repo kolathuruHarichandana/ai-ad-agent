@@ -9,23 +9,6 @@ function SparkleIcon({ className = "" }) {
     </svg>
   );
 }
-function BellIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-      <path d="M6 8a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6z" />
-      <path d="M10 21a2 2 0 004 0" />
-    </svg>
-  );
-}
-function HelpIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M9.5 9a2.5 2.5 0 015 .5c0 1.5-2.5 1.5-2.5 3.5" />
-      <path d="M12 17h.01" />
-    </svg>
-  );
-}
 function PlusIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
@@ -99,17 +82,23 @@ function timeAgo(dateString) {
   return `${days} days ago`;
 }
 
+function greeting() {
+  const hour = new Date().getHours();
+  return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+}
+
 export default function DashboardPage() {
   const navigate = useNavigate();
   const { user, campaigns = [], campaignsLoading, onGenerate, onGenerated } = useOutletContext();
   const lastCampaign = campaigns[0];
+  const scores = campaigns.map((c) => c.review?.score).filter((s) => s != null); // failed reviews have no score
 
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold text-[#2A2A25] sm:text-2xl">
-            Good afternoon, {user?.name || "there"} <span>👋</span>
+            {greeting()}, {user?.name || "there"} <span>👋</span>
           </h1>
           <p className="mt-1 text-sm text-[#8A897E]">
             Turn your content into professional advertisements with AI.
@@ -117,13 +106,6 @@ export default function DashboardPage() {
         </div>
 
         <div className="flex items-center gap-3">
-          <button className="relative flex h-9 w-9 items-center justify-center rounded-full border border-[#E4E0D2] bg-white/70 text-[#6B6B62] transition hover:bg-white">
-            <BellIcon />
-            <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#D9793F]" />
-          </button>
-          <button className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E4E0D2] bg-white/70 text-[#6B6B62] transition hover:bg-white">
-            <HelpIcon />
-          </button>
           <button
             onClick={() => navigate("/create-ad")}
             className="flex items-center gap-2 rounded-xl bg-[#2E4A34] px-4 py-2.5 text-sm font-medium text-white transition-all duration-150 hover:bg-[#253C2A] hover:shadow-md active:scale-[0.98]"
@@ -147,8 +129,8 @@ export default function DashboardPage() {
           icon={<BoltIcon />}
           label="Avg. Score"
           value={
-            campaigns.length
-              ? Math.round(campaigns.reduce((sum, c) => sum + (c.review?.score || 0), 0) / campaigns.length)
+            scores.length
+              ? Math.round(scores.reduce((sum, s) => sum + s, 0) / scores.length)
               : "—"
           }
           sub="Average AI review score"
