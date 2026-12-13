@@ -16,9 +16,25 @@ It is an educational and portfolio project that explores LangGraph workflow orch
 
 ## Screenshots and Demo
 
+### Landing Page
+
+![AdCraft AI landing page](docs/landing.jpg)
+
 ### Application Dashboard
 
 ![AdCraft AI dashboard](docs/dashboard.jpg)
+
+### Image Advertisement Example
+
+AI creates the photo. The built-in Ad Designer then turns it into a finished ad:
+
+- **Headline and button:** add your text and a call to action, such as "Book Your Free Class".
+- **Link:** enter your website or booking page, and the short link is printed under the button. This example uses `google.com` as a placeholder.
+- **QR code:** AdCraft creates it from your link, so people can scan the ad and open the page. You can change its size and position.
+
+<img src="docs/image-ad.jpg" alt="Dance studio image ad with a headline, button, link and QR code" width="360">
+
+A button inside a posted image cannot be clicked, which is why the QR code and short link are useful. AdCraft can also copy a caption that includes the link.
 
 ### Video Advertisement Example
 
