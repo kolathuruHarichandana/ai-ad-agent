@@ -140,8 +140,8 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
               <SparkleIcon className="ml-1 inline h-5 w-5 -translate-y-3 text-[#D9793F]" />
             </h1>
             <p className="mt-4 max-w-sm text-[15px] leading-relaxed text-[#6B6B62]">
-              Research. Strategize. Create. Review. All in one intelligent
-              advertising platform built for creators.
+              Write. Design. Review. Approve. Everything you need to make
+              an ad, in one place.
             </p>
           </>
         ),
@@ -150,17 +150,17 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
             <FeatureRow
               icon={<ZapIcon />}
               title="AI-Powered Workflow"
-              description="End-to-end automation from content to high-performing ads."
+              description="From a short description to a finished ad."
             />
             <FeatureRow
               icon={<ImageIcon />}
               title="Image and video ads"
-              description="Professional image ads and 20-30s video ads that convert."
+              description="Image ads, and 20-30s video ads from your own clips."
             />
             <FeatureRow
               icon={<HeartIcon />}
-              title="Trusted by creators"
-              description="Loved by content creators, brands, and entrepreneurs worldwide."
+              title="You stay in control"
+              description="AI reviews each ad. You make the final decision."
             />
           </>
         ),

@@ -170,8 +170,8 @@ export default function SignupPage({ onSignup, onNavigateToLogin }) {
               <SparkleIcon className="ml-1 inline h-5 w-5 -translate-y-3 text-[#D9793F]" />
             </h1>
             <p className="mt-4 max-w-sm text-[15px] leading-relaxed text-[#6B6B62]">
-              Join AdCraft AI and turn your content into high-performing image
-              and video ads in minutes.
+              Join AdCraft AI and turn your content into image and
+              video ads.
             </p>
           </>
         ),
@@ -180,17 +180,17 @@ export default function SignupPage({ onSignup, onNavigateToLogin }) {
             <FeatureRow
               icon={<ZapIcon />}
               title="AI-Powered Workflow"
-              description="End-to-end advertising automation."
+              description="AI writes, designs and reviews your ads."
             />
             <FeatureRow
               icon={<ImageIcon />}
               title="Image and video ads"
-              description="Professional ads optimized for every platform."
+              description="Made for Instagram, TikTok and YouTube."
             />
             <FeatureRow
               icon={<LeafIcon />}
               title="Built for creators"
-              description="Trusted by content creators and brands worldwide."
+              description="Use your own clips, photos and brand."
             />
           </>
         ),
