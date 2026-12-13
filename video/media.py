@@ -216,6 +216,15 @@ def keep_local_copy(local: Path, path: str):
 
 # ---------- drawing ----------
 
+MAX_TRIM = 0.12  # the most of a picture that may be cut off to fill the screen
+
+
+def fills_screen(width: int, height: int) -> bool:
+    """True for nearly 9:16 footage: trimming a little looks better than thin blurred strips at the sides."""
+    ratio, screen = width / height, OUT_W / OUT_H
+    return 1 - min(ratio, screen) / max(ratio, screen) <= MAX_TRIM
+
+
 def load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
     file, weight = FONT_FILES.get(name, FONT_FILES["Montserrat"])
     font = ImageFont.truetype(str(FONTS_DIR / file), size)
@@ -351,6 +360,10 @@ def caption_frames(caption: str, is_hook: bool, brand: dict, style: str, dur: fl
     accent = _hex(brand.get("secondary_color"), "#D9793F")
     max_w, pad, gap = 900, (40, 28), 1.18
     font = fit_font(caption, name, 84 if is_hook else 62, max_w)
+    if is_hook:  # two lines cover less of the picture than three, if the text stays big
+        smaller = fit_font(caption, name, 84, max_w, max_lines=2, min_size=68)
+        if len(_wrap(ImageDraw.Draw(Image.new("L", (8, 8))), caption, smaller, max_w)) <= 2:
+            font = smaller
     panel = accent + (238,) if is_hook else (0, 0, 0, 165)
     text_col = _contrast(accent) if is_hook else (255, 255, 255)
     # The newest word is highlighted only where the accent is readable on the dark panel.
@@ -409,14 +422,17 @@ def caption_frames(caption: str, is_hook: bool, brand: dict, style: str, dur: fl
         frames.append(full)
     for i, im in enumerate(frames):
         im.save(f"{stem}_{i:03d}.png", compress_level=1)
-    return {"pattern": f"{stem}_%03d.png", "y": int(OUT_H * (0.24 if is_hook else 0.66) - strip_h / 2)}
+    return {"pattern": f"{stem}_%03d.png", "y": int(OUT_H * (0.70 if is_hook else 0.66) - strip_h / 2)}  # low, so it stays off faces
 
 
 def still_composite(src: Path, out_jpg: Path, scale: int = 2):
-    """A photo fitted into 9:16 over a blurred copy of itself (no awkward crops)."""
+    """A photo fitted into 9:16 over a blurred copy of itself (no awkward crops). Nearly 9:16 photos fill the screen."""
     W, H = OUT_W * scale, OUT_H * scale
     with Image.open(src) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
+        if fills_screen(*im.size):
+            ImageOps.fit(im, (W, H), Image.LANCZOS).save(out_jpg, quality=92)
+            return
         bg = ImageOps.fit(im, (W, H), Image.LANCZOS).filter(ImageFilter.GaussianBlur(40 * scale))
         bg = Image.blend(bg, Image.new("RGB", bg.size, (0, 0, 0)), 0.15)
         fg = ImageOps.contain(im, (W, H), Image.LANCZOS)
@@ -474,8 +490,10 @@ def render_scene(scene: dict, src_local: Path, src_info: dict, caption, logo_png
         inputs = [*UPLOAD_ONLY, "-ss", f"{float(scene['start']):.3f}", "-t", f"{dur:.3f}", "-i", str(src_local)]
         # HD clips without a colour label are bt709 in practice; ffmpeg would otherwise guess bt601.
         label = "setparams=colorspace=bt709," if src_info.get("untagged_hd") else ""
-        vf = (f"[0:v]{label}fps={FPS},split[s1][s2];"
-              f"[s1]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,crop={OUT_W}:{OUT_H},boxblur=28:2,eq=brightness=-0.06[bg];"
+        fill = f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,crop={OUT_W}:{OUT_H}"
+        vf = (f"[0:v]{label}fps={FPS},{fill},setsar=1[base];" if fills_screen(src_info["width"], src_info["height"]) else
+              f"[0:v]{label}fps={FPS},split[s1][s2];"
+              f"[s1]{fill},boxblur=28:2,eq=brightness=-0.06[bg];"
               f"[s2]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease[fg];"
               f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[base];")
     else:

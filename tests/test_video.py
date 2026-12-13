@@ -148,3 +148,39 @@ def test_a_plan_with_no_usable_scene_is_refused():
 @pytest.mark.parametrize("raw,link", [("example.com", "https://example.com"), ("http://a.b/c", "http://a.b/c"), ("javascript:alert(1)", None), ("not a link", None), ("", None)])
 def test_button_links(raw, link):
     assert routes._normalize_link(raw) == link
+
+
+@pytest.mark.parametrize("size, fills", [((2160, 4096), True), ((1080, 1920), True), ((1170, 2532), False), ((1080, 1350), False), ((1920, 1080), False)])
+def test_only_nearly_vertical_footage_is_trimmed(size, fills):
+    assert media.fills_screen(*size) is fills
+
+
+def _side_difference(tmp_path, width, height, kind):
+    """Renders plain white footage; blurred strips at the sides are darker than the middle."""
+    src, out, shot = tmp_path / "src.mp4", tmp_path / "out.mp4", tmp_path / "shot.png"
+    if kind == "image":
+        src = tmp_path / "src.jpg"
+        media.Image.new("RGB", (width, height), "white").save(src)
+    else:
+        media._run([config.FFMPEG, "-y", "-f", "lavfi", "-i", f"color=white:d=1:s={width}x{height}", "-pix_fmt", "yuv420p", str(src)], "test clip")
+    media.render_scene({"start": 0, "end": 0.5}, src, media.probe(src, kind), None, None, {}, out)
+    media._run([config.FFMPEG, "-y", "-i", str(out), "-frames:v", "1", str(shot)], "test frame")
+    with media.Image.open(shot) as im:
+        assert im.size == (config.OUT_W, config.OUT_H)
+        im = im.convert("L")
+        return abs(im.getpixel((im.width // 2, im.height // 2)) - im.getpixel((4, im.height // 2)))
+
+
+@pytest.mark.parametrize("kind", ["video", "image"])
+def test_side_strips_only_where_they_are_needed(tmp_path, kind):
+    assert _side_difference(tmp_path, 540, 1024, kind) < 4
+    assert _side_difference(tmp_path, 400, 1024, kind) > 8
+
+
+def test_the_opening_caption_stays_below_faces_and_on_screen(tmp_path):
+    for text in ("Worried about harsh skincare ingredients?", "Try it", "A much longer opening line that needs quite a lot of room to fit"):
+        cap = media.caption_frames(text, True, {}, "static", 3, tmp_path / "cap")
+        with media.Image.open(cap["pattern"] % 0) as im:
+            box = im.getbbox()
+        assert cap["y"] + box[1] > config.OUT_H * 0.55 and cap["y"] + box[3] < config.OUT_H * 0.85
+        assert box[0] > 0 and box[2] < config.OUT_W

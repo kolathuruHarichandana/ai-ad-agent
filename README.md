@@ -155,11 +155,11 @@ http://localhost:5173
 
 ## Testing
 
-AdCraft AI includes **174 automated tests**. They need no API keys and never contact the AI services.
+AdCraft AI includes **182 automated tests**. They need no API keys and never contact the AI services.
 
 | Tests | Count | Tools |
 |---|---|---|
-| Backend | 120 | pytest |
+| Backend | 128 | pytest |
 | Frontend | 34 | Vitest, Testing Library |
 | Database migrations and access rules | 20 | Vitest, PGlite |
 
