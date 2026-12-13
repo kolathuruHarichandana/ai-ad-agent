@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import AuthLayout, { SparkleIcon, FeatureRow } from "../components/AuthLayout";
 import { Link } from "react-router-dom";
 import { supabase } from "../supabaseClient";
-import { authMessage, emailLink, setRememberMe } from "../lib/auth";
+import { CAPTCHA_MISSING, useCaptcha } from "../components/Captcha";
+import { authMessage, emailLink, setRememberMe, resendConfirmation } from "../lib/auth";
 
 function MailIcon() {
   return (
@@ -69,6 +70,9 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(""); // the address that still has to be confirmed
+  const [resent, setResent] = useState(false);
+  const captcha = useCaptcha();
   const [error, setError] = useState(
     emailLink.failed ? "That email link has expired or was already used. Log in, or ask for a new link." : ""
   );
@@ -79,23 +83,49 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
       setError("Enter your email and password to log in.");
       return;
     }
+    if (captcha.missing) {
+      setError(CAPTCHA_MISSING);
+      return;
+    }
     setError("");
+    setUnconfirmed("");
     setBusy(true);
     setRememberMe(remember);
 
     const { data, error: authError } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
+      options: captcha.options,
     });
+    captcha.reset();
     setBusy(false);
 
     if (authError) {
+      if (authError.code === "email_not_confirmed") {
+        setUnconfirmed(email.trim());
+        setResent(false);
+      }
       setError(authMessage(authError));
       return;
     }
 
     onLogin?.(data);
   }
+
+  async function handleResend() {
+    if (captcha.missing) {
+      setError(CAPTCHA_MISSING);
+      return;
+    }
+    setError("");
+    setBusy(true);
+    const { error: authError } = await resendConfirmation(supabase, unconfirmed, captcha.options);
+    captcha.reset();
+    setBusy(false);
+    if (authError) setError(authMessage(authError));
+    else setResent(true);
+  }
+
   return (
     <AuthLayout
       children={{
@@ -191,7 +221,23 @@ export default function LoginPage({ onLogin, onNavigateToSignup }) {
                 </div>
               </div>
 
+              {captcha.field}
               {error && <p role="alert" className="text-sm text-[#B3462F]">{error}</p>}
+              {unconfirmed &&
+                (resent ? (
+                  <p role="status" className="text-sm text-[#3E5C43]">
+                    We sent a new link to {unconfirmed}. Check your spam folder too.
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    disabled={busy}
+                    className="self-start text-sm font-medium text-[#3E5C43] hover:underline disabled:opacity-60"
+                  >
+                    Send the confirmation email again
+                  </button>
+                ))}
 
               <div className="flex items-center justify-between text-sm">
                 <label className="flex items-center gap-2 text-[#6B6B62]">

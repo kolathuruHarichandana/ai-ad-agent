@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import AuthLayout, { SparkleIcon, FeatureRow } from "../components/AuthLayout";
 import { supabase } from "../supabaseClient";
-import { authMessage, passwordChecks, setRememberMe } from "../lib/auth";
+import { CAPTCHA_MISSING, useCaptcha } from "../components/Captcha";
+import { authMessage, passwordChecks, resendConfirmation, setRememberMe } from "../lib/auth";
 
 function UserIcon() {
   return (
@@ -92,6 +93,7 @@ export default function SignupPage({ onSignup, onNavigateToLogin }) {
   const [confirmEmail, setConfirmEmail] = useState(""); // set when the email must be confirmed first
   const [resent, setResent] = useState(false);
 
+  const captcha = useCaptcha();
   const checks = passwordChecks(password);
 
   async function handleSubmit(e) {
@@ -108,6 +110,10 @@ export default function SignupPage({ onSignup, onNavigateToLogin }) {
       setError("Passwords don't match.");
       return;
     }
+    if (captcha.missing) {
+      setError(CAPTCHA_MISSING);
+      return;
+    }
     setError("");
     setBusy(true);
     setRememberMe(true);
@@ -119,8 +125,10 @@ export default function SignupPage({ onSignup, onNavigateToLogin }) {
       options: {
         data: { full_name: fullName.trim() },
         emailRedirectTo: `${window.location.origin}/login`,
+        ...captcha.options,
       },
     });
+    captcha.reset();
     setBusy(false);
 
     if (authError) {
@@ -137,13 +145,14 @@ export default function SignupPage({ onSignup, onNavigateToLogin }) {
   }
 
   async function handleResend() {
+    if (captcha.missing) {
+      setError(CAPTCHA_MISSING);
+      return;
+    }
     setError("");
     setBusy(true);
-    const { error: authError } = await supabase.auth.resend({
-      type: "signup",
-      email: confirmEmail,
-      options: { emailRedirectTo: `${window.location.origin}/login` },
-    });
+    const { error: authError } = await resendConfirmation(supabase, confirmEmail, captcha.options);
+    captcha.reset();
     setBusy(false);
     if (authError) setError(authMessage(authError));
     else setResent(true);
@@ -191,7 +200,9 @@ export default function SignupPage({ onSignup, onNavigateToLogin }) {
             <p className="mt-2 text-sm leading-relaxed text-[#6B6B62]">
               We sent a link to <b className="font-medium text-[#2A2A25]">{confirmEmail}</b>. Open it to confirm your
               account, then you can start creating ads. If it isn't there in a few minutes, check your spam folder.
+              If you already have an account with this address, just log in.
             </p>
+            {!resent && <div className="mt-5">{captcha.field}</div>}
             {error && <p role="alert" className="mt-4 text-sm text-[#B3462F]">{error}</p>}
             <button
               type="button"
@@ -329,6 +340,7 @@ export default function SignupPage({ onSignup, onNavigateToLogin }) {
                 </div>
               </div>
 
+              {captcha.field}
               {error && <p role="alert" className="text-sm text-[#B3462F]">{error}</p>}
 
               <button

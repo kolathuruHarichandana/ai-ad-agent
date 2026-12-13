@@ -23,6 +23,7 @@ LOGO_BUCKET = "brand-assets"       # public, uploaded by the user
 MAX_SOURCES = 5
 MAX_STORED_BYTES = 50 * 1024 * 1024   # Supabase's per-file cap for this project
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # bigger videos are shrunk here before they are stored
+MAX_UPLOADS_PER_DAY = 60            # per user; the database applies the same number (security_hardening.sql)
 MAX_SOURCE_SECONDS = 180           # longest clip we accept
 VIDEO_TYPES = {"video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm"}
 IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}

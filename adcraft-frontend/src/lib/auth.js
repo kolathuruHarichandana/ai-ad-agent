@@ -46,6 +46,11 @@ export function passwordChecks(password) {
   };
 }
 
+// Sends the "confirm your email" link again. Used by the sign-up and login pages.
+export function resendConfirmation(supabase, email, options = {}) {
+  return supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: `${window.location.origin}/login`, ...options } });
+}
+
 const MESSAGES = {
   invalid_credentials: "That email or password isn't right. Please try again.",
   email_not_confirmed: "Please confirm your email first. Open the link we sent you, then log in.",
@@ -54,6 +59,8 @@ const MESSAGES = {
   email_address_not_authorized: "We can't send email to this address yet. Please contact support.",
   over_email_send_rate_limit: "Too many emails were requested. Please wait a while and try again.",
   over_request_rate_limit: "Too many attempts. Please wait a few minutes and try again.",
+  captcha_failed: "The security check didn't work. Please try it again.",
+  weak_password: "That password is too easy to guess. Please choose a stronger one.",
   same_password: "Choose a password you haven't used for this account.",
 };
 

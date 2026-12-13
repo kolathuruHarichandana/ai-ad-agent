@@ -30,7 +30,7 @@ alter table public.image_assets add constraint image_assets_user_status_check
 -- 2. Backfill existing images.
 update public.image_assets
 set ai_status = case when review->>'verdict' = 'APPROVED' then 'ai_approved' else 'ai_needs_revision' end
-where ai_status is null;
+where ai_status is null and review->>'verdict' is not null;  -- no verdict = the AI review failed: leave it empty
 
 with numbered as (
   select id, row_number() over (partition by campaign_id, variant_index order by created_at) as v

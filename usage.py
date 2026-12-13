@@ -1,6 +1,6 @@
 """Daily limits per user, so one person can't use up the whole AI quota.
 
-Counts live in Supabase (supabase/usage_limits.sql), so they survive a restart and are shared
+Counts live in Supabase (supabase/migrations/20261213080100_usage_limits.sql), so they survive a restart and are shared
 by every copy of the server. A day runs from midnight to midnight UTC.
 """
 import logging
@@ -20,13 +20,23 @@ KINDS = {
     "video_plan": ("DAILY_LIMIT_VIDEO_PLAN", 10, "video plans"),
     "video_render": ("DAILY_LIMIT_VIDEO_RENDER", 10, "video renders"),
 }
+# All users together. New accounts can't get around these, so they protect the AI bill.
+TOTALS = {
+    "text": ("DAILY_TOTAL_TEXT", 400),
+    "image": ("DAILY_TOTAL_IMAGE", 150),
+    "video_plan": ("DAILY_TOTAL_VIDEO_PLAN", 100),
+    "video_render": ("DAILY_TOTAL_VIDEO_RENDER", 100),
+}
 NOT_INSTALLED = ("PGRST202", "PGRST205")  # the SQL file hasn't been run yet
 
 
-def limit_for(kind: str) -> int:
-    setting, default, _ = KINDS[kind]
-    value = os.getenv(setting, "").strip()
+def _setting(name: str, default: int) -> int:
+    value = os.getenv(name, "").strip()
     return int(value) if value.isdigit() else default
+
+
+def limit_for(kind: str) -> int:
+    return _setting(*KINDS[kind][:2])
 
 
 def _today():
@@ -41,16 +51,28 @@ def _resets_in() -> str:
     return f"{count} {unit}{'' if count == 1 else 's'}"
 
 
+def _total_reached(kind: str, day: str) -> bool:
+    """Read just before counting, so a few requests at the same moment can go slightly over."""
+    rows = (supabase_admin().table("usage_daily").select("used").eq("day", day).eq("kind", kind)
+            .order("used", desc=True).limit(1000).execute().data)
+    return sum(r["used"] for r in rows) >= _setting(*TOTALS[kind])
+
+
 def take(user_id: str, kind: str):
     """Counts one use, or raises 429 when today's limit is reached.
     Returns a function that gives the use back; call it when the work fails."""
     limit, day = limit_for(kind), _today().isoformat()
     args = {"p_user": user_id, "p_day": day, "p_kind": kind}
     try:
+        if _total_reached(kind, day):
+            log.warning("The daily total for %s is reached. Raise %s to allow more.", kind, TOTALS[kind][0])
+            raise HTTPException(429, f"AdCraft AI has made all the {KINDS[kind][2]} it can today. Please try again in {_resets_in()}.")
         allowed = supabase_admin().rpc("usage_take", {**args, "p_limit": limit}).execute().data
+    except HTTPException:
+        raise
     except Exception as e:
         if getattr(e, "code", None) in NOT_INSTALLED:
-            log.warning("DAILY LIMITS ARE OFF: run supabase/usage_limits.sql in Supabase.")
+            log.warning("DAILY LIMITS ARE OFF: run supabase/migrations/20261213080100_usage_limits.sql in Supabase.")
             return lambda: None
         log.exception("Usage check failed")
         raise HTTPException(503, "Couldn't check your daily limit. Please try again.")

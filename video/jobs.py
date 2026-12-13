@@ -37,6 +37,22 @@ def check_room(user_id: str):
         raise Busy("The server is busy with other videos. Please try again in a few minutes.")
 
 
+def hold_place(user_id: str) -> str:
+    """Counts a file that is still arriving as work in progress. Give the place back with free_place."""
+    jid = uuid.uuid4().hex
+    with _lock:
+        _cleanup()
+        check_room(user_id)
+        _jobs[jid] = {"id": jid, "user_id": user_id, "kind": "receiving", "status": "running", "progress": 1,
+                      "stage": "Receiving", "result": None, "error": None, "updated": time.time()}
+    return jid
+
+
+def free_place(jid: str):
+    with _lock:
+        _jobs.pop(jid, None)
+
+
 def start(user_id: str, kind: str, fn):
     """Runs fn(progress) in a background thread. fn returns the job result."""
     jid = uuid.uuid4().hex

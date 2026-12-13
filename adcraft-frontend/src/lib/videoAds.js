@@ -122,6 +122,7 @@ function sendFile(url, headers, file, onProgress) {
         return resolve(reply);
       }
       const message = reply.message || (typeof reply.detail === "string" ? reply.detail : "");
+      if (/row-level security/i.test(message)) return fail("You've reached today's upload limit. Please try again tomorrow.", false);
       fail(message || `Upload failed (${xhr.status}).`, xhr.status >= 500);
     };
     alive();

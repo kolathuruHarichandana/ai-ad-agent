@@ -1,17 +1,20 @@
 """FastAPI routes for video ads (mounted by api.py). Separate from the text/image endpoints."""
+import asyncio
 import logging
 import shutil
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from PIL import Image
 from pydantic import BaseModel, Field
 
 import usage
+from auth import verified_user_id
 
 from . import analysis, jobs, media
 from .config import (
@@ -22,6 +25,7 @@ from .config import (
     MAX_SOURCES,
     MAX_STORED_BYTES,
     MAX_UPLOAD_BYTES,
+    MAX_UPLOADS_PER_DAY,
     OUTPUT_BUCKET,
     SOURCES_BUCKET,
     VIDEO_TYPES,
@@ -40,16 +44,7 @@ ALLOWED_EXTS = set(VIDEO_TYPES.values()) | set(IMAGE_TYPES.values()) | {"jpeg"}
 # ---------- auth & ownership ----------
 
 def video_user_id(authorization: Optional[str] = Header(None)) -> str:
-    """Verifies the Supabase login token; every write is tied to this verified user."""
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(401, "You are not signed in. Please sign in again.")
-    try:
-        result = supabase_admin().auth.get_user(authorization.split(" ", 1)[1].strip())
-    except Exception:  # noqa: BLE001
-        raise HTTPException(401, "Your session has expired. Please sign in again.")
-    if not result or not getattr(result, "user", None):
-        raise HTTPException(401, "Your session has expired. Please sign in again.")
-    return result.user.id
+    return verified_user_id(authorization, supabase_admin())
 
 
 def _check_sources(user_id: str, sources: List["SourceIn"]):
@@ -183,6 +178,22 @@ def _start_job(user_id: str, kind: str, work, counts_as: Optional[str] = None):
 
 # ---------- large uploads ----------
 
+RECEIVE_SECONDS = 20 * 60  # a slower upload than this would keep a place busy for everyone else
+
+
+def _check_uploads_today(user_id: str):
+    """The same daily limit the database applies to smaller files, which skip this server."""
+    try:
+        newest = supabase_admin().storage.from_(SOURCES_BUCKET).list(
+            user_id, {"limit": MAX_UPLOADS_PER_DAY, "sortBy": {"column": "created_at", "order": "desc"}})
+    except Exception:  # noqa: BLE001
+        log.exception("Counting uploads failed")
+        raise HTTPException(503, "Couldn't check your uploads. Please try again.")
+    day_ago = datetime.now(timezone.utc) - timedelta(days=1)
+    if len(newest) >= MAX_UPLOADS_PER_DAY and datetime.fromisoformat(newest[-1]["created_at"]) > day_ago:
+        raise HTTPException(429, "You've reached today's upload limit. Please try again tomorrow.")
+
+
 @router.post("/video-ads/upload-large")
 async def upload_large(request: Request, user_id: str = Depends(video_user_id)):
     """Videos over Supabase's 50 MB cap: receive up to 100 MB, shrink to 1080p, store in the user's own folder."""
@@ -192,24 +203,31 @@ async def upload_large(request: Request, user_id: str = Depends(video_user_id)):
     too_big = HTTPException(413, "This video is too large. The limit is 100 MB.")
     if int(request.headers.get("content-length") or 0) > MAX_UPLOAD_BYTES:
         raise too_big
+    await run_in_threadpool(_check_uploads_today, user_id)
     try:
-        jobs.check_room(user_id)  # before receiving 100 MB for nothing
+        place = jobs.hold_place(user_id)  # before receiving 100 MB for nothing
     except jobs.Busy as e:
         raise HTTPException(429, str(e))
     job_dir = media.Path(new_job_dir())
     src, size = job_dir / f"original.{ext}", 0
     try:
         with open(src, "wb") as f:
-            async for chunk in request.stream():
-                size += len(chunk)
-                if size > MAX_UPLOAD_BYTES:
-                    raise too_big
-                f.write(chunk)
+            async with asyncio.timeout(RECEIVE_SECONDS):
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_BYTES:
+                        raise too_big
+                    f.write(chunk)
         if not size:
             raise HTTPException(400, "This file is empty.")
+    except TimeoutError:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        raise HTTPException(408, "The upload took too long. Try a smaller video or a faster connection.")
     except BaseException:  # includes the browser disconnecting half-way
         shutil.rmtree(job_dir, ignore_errors=True)
         raise
+    finally:
+        jobs.free_place(place)
 
     def work(progress):
         try:

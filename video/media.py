@@ -38,6 +38,10 @@ ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "y
           "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2"]
 
 
+# ffmpeg decides by content, not by name: a playlist renamed to .mp4 could make it open other files on this
+# server or web addresses. Uploads may only be real MP4/MOV/WebM files, read from disk.
+UPLOAD_ONLY = ["-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm"]
+
 log = logging.getLogger("adcraft.video")
 
 
@@ -119,7 +123,7 @@ def probe(local: Path, kind: str) -> dict:
         except Exception as e:  # noqa: BLE001
             raise MediaError("This photo couldn't be opened. It may be damaged or not a real image.") from e
 
-    r = subprocess.run([FFMPEG, "-hide_banner", "-i", str(local)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = subprocess.run([FFMPEG, "-hide_banner", *UPLOAD_ONLY, "-i", str(local)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     info = r.stderr
     dur = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", info)
     vid = re.search(r"Stream #\S+.*Video: .*?(\d{2,5})x(\d{2,5})", info)
@@ -142,7 +146,7 @@ def probe(local: Path, kind: str) -> dict:
 def shrink_video(src: Path, duration: float, out_mp4: Path, max_bytes: int, on_progress=None):
     """Re-encodes a large clip at up to 1080p (the ad's own size) so it fits in storage."""
     kbps = int(min(6000, max_bytes * 0.88 * 8 / 1000 / duration - 160))  # leaves room for sound and bursts
-    cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats", "-i", str(src),
+    cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats", *UPLOAD_ONLY, "-i", str(src),
            "-map", "0:v:0", "-map", "0:a:0?", "-vf",
            "scale='if(gt(min(iw,ih),1080),trunc(iw*1080/min(iw,ih)/2)*2,trunc(iw/2)*2)':'if(gt(min(iw,ih),1080),trunc(ih*1080/min(iw,ih)/2)*2,trunc(ih/2)*2)',format=yuv420p",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k",
@@ -467,7 +471,7 @@ def render_scene(scene: dict, src_local: Path, src_info: dict, caption, logo_png
     use_audio = src_info["kind"] == "video" and src_info.get("has_audio") and not muted and volume > 0
 
     if src_info["kind"] == "video":
-        inputs = ["-ss", f"{float(scene['start']):.3f}", "-t", f"{dur:.3f}", "-i", str(src_local)]
+        inputs = [*UPLOAD_ONLY, "-ss", f"{float(scene['start']):.3f}", "-t", f"{dur:.3f}", "-i", str(src_local)]
         # HD clips without a colour label are bt709 in practice; ffmpeg would otherwise guess bt601.
         label = "setparams=colorspace=bt709," if src_info.get("untagged_hd") else ""
         vf = (f"[0:v]{label}fps={FPS},split[s1][s2];"

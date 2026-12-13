@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Dict, Literal
 from datetime import datetime, timezone
+from auth import verified_user_id
 from graph import build_graph
 from nodes.regenerate import regenerate_variant
 from nodes.image_generator import ImageGenerationError
@@ -29,7 +30,8 @@ supabase_admin = (
     else None
 )
 
-app = FastAPI()
+# The interactive API pages list every route, so they are off unless API_DOCS=1 is set.
+app = FastAPI(**({} if os.getenv("API_DOCS") == "1" else {"openapi_url": None}))
 
 MAX_BODY_BYTES = 1024 * 1024  # plain JSON requests; large video uploads have their own limit
 
@@ -45,9 +47,19 @@ class SafeErrors:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         size = dict(scope["headers"]).get(b"content-length", b"0")
-        if scope["path"] != "/video-ads/upload-large" and size.isdigit() and int(size) > MAX_BODY_BYTES:
+        limited = scope["path"] != "/video-ads/upload-large"
+        if limited and size.isdigit() and int(size) > MAX_BODY_BYTES:
             return await JSONResponse({"detail": "That request is too large."}, 413)(scope, receive, send)
-        started = False
+        started, received = False, 0
+
+        async def counted_receive():
+            """Also stops requests that don't say how large they are."""
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if limited and received > MAX_BODY_BYTES:
+                raise HTTPException(413, "That request is too large.")
+            return message
 
         async def tracked_send(message):
             nonlocal started
@@ -55,7 +67,7 @@ class SafeErrors:
             await send(message)
 
         try:
-            await self.app(scope, receive, tracked_send)
+            await self.app(scope, counted_receive, tracked_send)
         except Exception:
             log.exception("Unexpected error on %s", scope["path"])
             if started:
@@ -148,20 +160,8 @@ def require_storage():
 
 
 def current_user_id(authorization: Optional[str] = Header(None)) -> str:
-    """Verify the Supabase login token sent by the frontend and return the
-    user's id. The backend writes with the service key (which bypasses RLS),
-    so every write must be tied to the verified user, never a client-sent id."""
     require_storage()
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(401, "You are not signed in. Please sign in again.")
-    token = authorization.split(" ", 1)[1].strip()
-    try:
-        result = supabase_admin.auth.get_user(token)
-    except Exception:
-        raise HTTPException(401, "Your session has expired. Please sign in again.")
-    if not result or not getattr(result, "user", None):
-        raise HTTPException(401, "Your session has expired. Please sign in again.")
-    return result.user.id
+    return verified_user_id(authorization, supabase_admin)
 
 
 def _owned_asset(asset_id: str, user_id: str) -> Dict:

@@ -62,6 +62,7 @@ export async function uploadLogo(userId, file) {
   const ext = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[file.type];
   const path = `${userId}/logo-${Date.now()}.${ext}`;
   const { error } = await supabase.storage.from(LOGO_BUCKET).upload(path, file, { contentType: file.type, upsert: false });
+  if (/row-level security/i.test(error?.message || "")) throw new Error("You've changed your logo too many times today. Please try again tomorrow.");
   if (error) throw new Error(`Logo upload failed: ${error.message}`);
   const { data } = supabase.storage.from(LOGO_BUCKET).getPublicUrl(path);
   return { path, url: data.publicUrl };
