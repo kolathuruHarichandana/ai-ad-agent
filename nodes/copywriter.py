@@ -28,12 +28,22 @@ Previous reviewer feedback to address:
 Revise the copy to fix these issues while keeping what worked.
 """
 
+    plan_section = ""
+    if state.get("strategy"):
+        plan_section = f"""
+Key points: {json.dumps(state['content_notes'])}
+Audience research: {json.dumps(state['research_notes'])}
+Strategy to follow: {json.dumps(state['strategy'])}
+
+Use one of the strategy's variant angles for each version. Facts about the product must come from the brief.
+"""
+
     prompt = f"""
 You are an expert ad copywriter for {state['platform']}.
 
 Brief: {state['brief']}
 Niche: {state['niche']}
-{feedback_section}
+{plan_section}{feedback_section}
 
 Generate exactly 5 ad copy variants.
 

@@ -1,12 +1,12 @@
 from fastapi import FastAPI, Depends, Header, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Dict, Literal
 from datetime import datetime, timezone
 from auth import verified_user_id
-from graph import build_graph
+from graph import build_graph, next_step
 from nodes.regenerate import regenerate_variant
 from nodes.image_generator import ImageGenerationError
 from nodes.image_pipeline import run_image_ad_pipeline
@@ -241,13 +241,12 @@ def _improvement_brief(parent: Dict, user_feedback: Optional[str]) -> str:
     return "\n\n".join(parts)
 
 
-@app.post("/generate-ad")
-def generate_ad(request: AdRequest, user_id: str = Depends(current_user_id)):
+def _first_state(request: AdRequest) -> Dict:
     combined_brief = request.brief
     if request.focus:
         combined_brief += f" Focus on: {request.focus}."
 
-    initial_state = {
+    return {
         "brief": combined_brief,
         "platform": request.platform,
         "niche": request.niche or "general",
@@ -257,25 +256,67 @@ def generate_ad(request: AdRequest, user_id: str = Depends(current_user_id)):
         "review_feedback": None,
         "approved": False,
         "revision_count": 0,
+        "content_notes": None,
         "research_notes": None,
+        "strategy": None,
     }
 
-    give_back = usage.take(user_id, "text")
-    try:
-        final_state = agent.invoke(initial_state)
-    except Exception as e:
-        give_back()
-        raise HTTPException(502, _ai_error(e))
-    if not final_state.get("copy_variants"):
-        give_back()
-        raise HTTPException(502, "The AI didn't return any ad copy. Please try again.")
 
+def _ad_reply(final_state: Dict) -> Dict:
     return {
         "copy_variants": final_state["copy_variants"],
         "review": _honest_review(final_state["review"]),
         "approved": final_state["approved"],
         "revisions_used": final_state["revision_count"],
     }
+
+
+NO_COPY = "The AI didn't return any ad copy. Please try again."
+
+
+@app.post("/generate-ad")
+def generate_ad(request: AdRequest, user_id: str = Depends(current_user_id)):
+    give_back = usage.take(user_id, "text")
+    try:
+        final_state = agent.invoke(_first_state(request))
+    except Exception as e:
+        give_back()
+        raise HTTPException(502, _ai_error(e))
+    if not final_state.get("copy_variants"):
+        give_back()
+        raise HTTPException(502, NO_COPY)
+    return _ad_reply(final_state)
+
+
+@app.post("/generate-ad/stream")
+def generate_ad_with_progress(request: AdRequest, user_id: str = Depends(current_user_id)):
+    """The same work as /generate-ad, sent as one JSON object per line: {"step"} each time a step
+    really starts, then {"result"} or {"error"}."""
+    give_back = usage.take(user_id, "text")  # before the answer starts, so a reached limit is a normal 429
+
+    def lines():
+        state = _first_state(request)
+        yield {"step": "understand"}
+        try:
+            for update in agent.stream(state, stream_mode="updates"):
+                for node, changes in update.items():
+                    state = {**state, **changes}
+                    step = next_step(node, state)
+                    if step:
+                        yield {"step": step}
+            if not state.get("copy_variants"):
+                give_back()
+                yield {"error": NO_COPY}
+                return
+            reply = _ad_reply(state)
+        except Exception as e:
+            give_back()
+            yield {"error": _ai_error(e)}
+            return
+        yield {"result": reply}
+
+    return StreamingResponse((json.dumps(line) + "\n" for line in lines()), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.post("/regenerate-ad")

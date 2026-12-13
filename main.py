@@ -16,7 +16,9 @@ initial_state = {
     "review_feedback": None,
     "approved": False,
     "revision_count": 0,
-    "research_notes": None
+    "content_notes": None,
+    "research_notes": None,
+    "strategy": None
 }
 
 final_state = app.invoke(initial_state)

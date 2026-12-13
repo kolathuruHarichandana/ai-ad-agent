@@ -7,7 +7,7 @@ from video import media
 AD = {"brief": "Soy candles", "platform": "Instagram"}
 COPY = {"hook": "h", "body": "b", "cta": "c"}
 PRIVATE_ROUTES = [
-    ("POST", "/generate-ad"), ("POST", "/regenerate-ad"), ("POST", "/generate-image-ad"), ("GET", "/usage"),
+    ("POST", "/generate-ad"), ("POST", "/generate-ad/stream"), ("POST", "/regenerate-ad"), ("POST", "/generate-image-ad"), ("GET", "/usage"),
     ("DELETE", "/campaigns/1"), ("PATCH", "/image-assets/1/status"), ("DELETE", "/image-assets/1"),
     ("POST", "/video-ads/upload-large"), ("POST", "/video-ads/plan"), ("POST", "/video-ads/render"),
     ("GET", "/video-jobs/1"), ("PATCH", "/video-assets/1/status"), ("DELETE", "/video-assets/1"),

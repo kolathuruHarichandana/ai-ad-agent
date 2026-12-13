@@ -8,42 +8,6 @@ function SparkleIcon({ className = "" }) {
     </svg>
   );
 }
-function BriefIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="#3E5C43" strokeWidth="1.8">
-      <path d="M7 3h7l4 4v14H7z" /><path d="M9 12h6M9 16h6" />
-    </svg>
-  );
-}
-function AudienceIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="#3E5C43" strokeWidth="1.8">
-      <circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0112 0" />
-      <circle cx="17" cy="9" r="2.3" /><path d="M15.5 20a5 5 0 016.5-4.7" />
-    </svg>
-  );
-}
-function TargetIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="#3E5C43" strokeWidth="1.8">
-      <circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4" /><circle cx="12" cy="12" r="0.5" fill="#3E5C43" />
-    </svg>
-  );
-}
-function PencilIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="#D9793F" strokeWidth="1.8">
-      <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
-    </svg>
-  );
-}
-function ShieldIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="#9B9A8E" strokeWidth="1.8">
-      <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" />
-    </svg>
-  );
-}
 function CheckCircle() {
   return (
     <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0">
@@ -68,12 +32,13 @@ function WaitingCircle() {
   );
 }
 
+// The keys are the steps the backend reports as they start (graph.py).
 const WORKFLOW_STEPS = [
-  { key: "understand", label: "Understanding your content", sub: "Extracting key points and core message", Icon: BriefIcon },
-  { key: "research", label: "Researching your audience", sub: "Analyzing audience insights and market trends", Icon: AudienceIcon },
-  { key: "strategy", label: "Developing ad strategy", sub: "Crafting the best strategy for your goals", Icon: TargetIcon },
-  { key: "copy", label: "Writing ad copy", sub: "Generating high-converting copy variants", Icon: PencilIcon },
-  { key: "review", label: "Reviewing for compliance", sub: "AI compliance and brand safety check", Icon: ShieldIcon },
+  { key: "understand", label: "Understanding your content", sub: "Extracting key points and core message" },
+  { key: "research", label: "Researching your audience", sub: "Analyzing audience insights and market trends" },
+  { key: "strategize", label: "Developing ad strategy", sub: "Crafting the best strategy for your goals" },
+  { key: "copywriter", label: "Writing ad copy", sub: "Generating high-converting copy variants" },
+  { key: "reviewer", label: "Reviewing for compliance", sub: "AI compliance and brand safety check" },
 ];
 
 const FORMATS = [
@@ -100,18 +65,12 @@ export default function CreateAdForm({ onGenerate, onGenerated }) {
     setStepIndex(0);
     setGenerationError(null);
 
-    const stepAnimation = (async () => {
-      for (let i = 0; i < WORKFLOW_STEPS.length - 1; i++) {
-        setStepIndex(i);
-        await new Promise((r) => setTimeout(r, 900));
-      }
-    })();
-
     let result = null;
     let failed = false;
     try {
-      result = await onGenerate?.({ brief, platform, niche, focus });
-      setStepIndex(WORKFLOW_STEPS.length - 1);
+      result = await onGenerate?.({ brief, platform, niche, focus }, (key) =>
+        setStepIndex(WORKFLOW_STEPS.findIndex((s) => s.key === key))
+      );
     } catch (err) {
       console.error("Generation failed:", err);
       failed = true;
@@ -120,7 +79,6 @@ export default function CreateAdForm({ onGenerate, onGenerated }) {
       );
     }
 
-    await stepAnimation;
     setStepIndex(failed ? -1 : WORKFLOW_STEPS.length);
     setIsGenerating(false);
 
@@ -142,7 +100,7 @@ export default function CreateAdForm({ onGenerate, onGenerated }) {
           <SparkleIcon className="h-3.5 w-3.5 text-[#D9793F]" />
         </h2>
         <p className="mt-1 text-sm text-[#8A897E]">
-          Describe your product or offer and let AI generate high-converting ad copy.
+          Describe your product or offer and let AI write the ad copy.
         </p>
 
         <form className="mt-5 flex flex-col gap-4" onSubmit={handleSubmit}>
@@ -266,24 +224,19 @@ export default function CreateAdForm({ onGenerate, onGenerated }) {
           AI handles the research, strategy and copy so you can focus on growth.
         </p>
 
-        <div className="relative mt-5 flex flex-col gap-5">
-          <div className="absolute bottom-4 left-[19px] top-4 w-px bg-[#E7E2D3]" />
+        <div className="mt-5 flex flex-col gap-4">
           {WORKFLOW_STEPS.map((step, i) => {
             const isDone = isGenerating ? i < stepIndex : false;
             const isActive = isGenerating && i === stepIndex;
-            const StepIcon = step.Icon;
             return (
-              <div key={step.key} className="relative flex items-center gap-3">
-                <div className="z-10 flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-full border border-[#E7E2D3] bg-white">
-                  <StepIcon />
-                </div>
+              <div key={step.key} className="flex items-start gap-3">
+                {isDone ? <CheckCircle /> : isActive ? <SpinnerCircle /> : <WaitingCircle />}
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-[#2A2A25]">
                     {i + 1}. {step.label}
                   </p>
                   <p className="text-xs text-[#8A897E]">{step.sub}</p>
                 </div>
-                {isDone ? <CheckCircle /> : isActive ? <SpinnerCircle /> : <WaitingCircle />}
               </div>
             );
           })}

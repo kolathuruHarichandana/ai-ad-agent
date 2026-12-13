@@ -4,7 +4,9 @@ class AdAgentState(TypedDict):
     brief: str
     platform: str
     niche: str
-    research_notes: Optional[str]
+    content_notes: Optional[Dict]
+    research_notes: Optional[Dict]
+    strategy: Optional[Dict]
     copy_variants: Optional[List[Dict]]
     selected_copy: Optional[str]
     review: Optional[Dict]

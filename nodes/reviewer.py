@@ -28,6 +28,7 @@ Niche: {state['niche']}
 Ad copy variants to review:
 {variants_text}
 
+Check them for platform ad rules and brand safety: no misleading, harmful or offensive claims.
 Evaluate the variants as a set. Score each dimension 0-100.
 
 Respond with ONLY valid JSON, no markdown code fences, no extra text.

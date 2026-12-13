@@ -19,7 +19,7 @@ async function open(path, backend = {}) {
     const key = `${options.method || "GET"} ${String(url).replace("http://backend.invalid", "")}`;
     calls.push({ key, options });
     const [status, body] = backend[key] || [404, { detail: `no reply for ${key}` }];
-    return new Response(JSON.stringify(body), { status });
+    return new Response(typeof body === "string" || body instanceof ReadableStream ? body : JSON.stringify(body), { status });
   });
   const { default: App } = await import("../src/App");
   render(
@@ -35,16 +35,42 @@ beforeEach(() => {
 describe("creating an ad", () => {
   const result = { copy_variants: [COPY], review: { score: 88, feedback: "Good" }, approved: true, revisions_used: 1 };
   async function generate(backend) {
-    await open("/create-ad", { "POST /generate-ad": backend });
+    await open("/create-ad", { "POST /generate-ad/stream": backend });
     await userEvent.type(await screen.findByPlaceholderText(/Organic skincare serum/), "Soy candles");
     await userEvent.click(document.querySelector("form button[type=submit]"));
   }
 
   it("writes copy with the login token and saves the campaign", async () => {
-    await generate([200, result]);
+    await generate([200, `{"step":"understand"}\n${JSON.stringify({ result })}\n`]);
     expect((await screen.findAllByText(/Cozy nights/, {}, { timeout: 8000 })).length).toBeGreaterThan(0);
     expect(calls[0].options.headers.Authorization).toBe("Bearer token-anna");
     expect(supabase.inserted).toEqual([{ name: "campaigns", row: expect.objectContaining({ user_id: "anna", brief: "Soy candles", copy_variants: [COPY] }) }]);
+  }, 15000);
+
+  it("follows the real steps, even when a line arrives in two pieces", async () => {
+    let backend;
+    const send = (text) => backend.enqueue(new TextEncoder().encode(text));
+    await generate([200, new ReadableStream({ start: (c) => { backend = c; } })]);
+    const progress = (percent) => screen.findByText(`${percent}%`);
+    await progress(20);
+    send('{"step":"understand"}\n{"step":"rese');
+    send('arch"}\n');
+    await progress(40);
+    send('{"step":"reviewer"}\n');
+    await progress(100);
+    send('{"step":"copywriter"}\n'); // the reviewer asked for changes
+    await progress(80);
+    send(`${JSON.stringify({ result })}\n`);
+    expect((await screen.findAllByText(/Cozy nights/, {}, { timeout: 8000 })).length).toBeGreaterThan(0);
+  }, 15000);
+
+  it.each([
+    ["the AI fails", '{"step":"understand"}\n{"error":"The AI is overloaded right now."}\n', /overloaded right now/],
+    ["the connection drops", '{"step":"understand"}\n', /connection to the backend was lost/],
+  ])("says so and saves nothing when %s", async (_, body, message) => {
+    await generate([200, body]);
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(supabase.inserted).toEqual([]);
   }, 15000);
 
   it("shows the daily limit and saves nothing", async () => {

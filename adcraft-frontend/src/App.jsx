@@ -41,7 +41,8 @@ function saveLastResult(result, formInputs) {
 
 // Calls a backend endpoint with the user's Supabase login token, so the
 // backend can verify who is asking. Throws an Error with the server's message.
-async function authedFetch(path, { method = "GET", body } = {}) {
+// With onStep, the answer is read line by line and onStep hears each step as it really starts.
+async function authedFetch(path, { method = "GET", body, onStep } = {}) {
   const { data } = await supabase.auth.getSession();
   const token = data?.session?.access_token;
   if (!token) throw new Error("You are not signed in. Please sign in again.");
@@ -57,6 +58,8 @@ async function authedFetch(path, { method = "GET", body } = {}) {
     throw new Error("Could not reach the backend. Is it running?");
   }
 
+  if (onStep && response.ok) return readSteps(response, onStep);
+
   let payload = null;
   try {
     payload = await response.json();
@@ -70,6 +73,25 @@ async function authedFetch(path, { method = "GET", body } = {}) {
     throw new Error(typeof detail === "string" ? detail : fieldErrors || `Backend error: ${response.status}`);
   }
   return payload;
+}
+
+async function readSteps(response, onStep) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read().catch(() => ({ done: true }));
+    if (done) throw new Error("The connection to the backend was lost. Please try again.");
+    text += decoder.decode(value, { stream: true });
+    const lines = text.split("\n");
+    text = lines.pop(); // may be half a line
+    for (const line of lines) {
+      const message = JSON.parse(line);
+      if (message.error) throw new Error(message.error);
+      if (message.result) return message.result;
+      onStep(message.step);
+    }
+  }
 }
 
 function buildUserFromSupabase(authedUser) {
@@ -179,9 +201,9 @@ export default function App() {
     return data.id;
   }
 
-  async function handleGenerateAd({ brief, platform, niche, focus }) {
+  async function handleGenerateAd({ brief, platform, niche, focus }, onStep) {
     // Needs the login token: writing copy costs AI quota, so it is for signed-in users only.
-    const result = await authedFetch("/generate-ad", { method: "POST", body: { brief, platform, niche, focus } });
+    const result = await authedFetch("/generate-ad/stream", { method: "POST", body: { brief, platform, niche, focus }, onStep });
 
     result.result_key = crypto.randomUUID();
     try {

@@ -74,7 +74,7 @@ It includes three moments:
 
 *Simplified overview. The exact steps are below.*
 
-- **Text:** a LangGraph workflow passes the copy between a copywriter and a reviewer until it is approved, for up to 3 rounds.
+- **Text:** a LangGraph workflow runs five steps: understand the brief, research the audience, choose a strategy, write the copy, and review it. The copy goes back to the writer until it is approved, for up to 3 rounds. The research uses what Gemini already knows, not a live web search.
 - **Images:** a review loop sends feedback back to the scene planner, for up to 2 revisions, and keeps the best-scoring image.
 - **Videos:** one LangGraph workflow analyses the clips and plans the scenes. After the user edits the plan, a second one renders and reviews the video.
 
@@ -155,12 +155,12 @@ http://localhost:5173
 
 ## Testing
 
-AdCraft AI includes **158 automated tests**. They need no API keys and never contact the AI services.
+AdCraft AI includes **174 automated tests**. They need no API keys and never contact the AI services.
 
 | Tests | Count | Tools |
 |---|---|---|
-| Backend | 107 | pytest |
-| Frontend | 31 | Vitest, Testing Library |
+| Backend | 120 | pytest |
+| Frontend | 34 | Vitest, Testing Library |
 | Database migrations and access rules | 20 | Vitest, PGlite |
 
 Run the backend tests from the project root:
