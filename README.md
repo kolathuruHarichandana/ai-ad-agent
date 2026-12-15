@@ -96,6 +96,15 @@ This example is a sample skincare ad.
 
 Google Gemini handles the writing, planning, and reviewing. The user always makes the final decision.
 
+## Database Design
+
+![ER diagram: users, campaigns, image ads, video ads, brand kits and daily usage](docs/er-diagram.png)
+
+- One user can have many campaigns, image ads and video ads, but only one brand kit.
+- One campaign can have many images and videos. The app keeps this link, so it is not a foreign key yet.
+- Each image or video can point to the earlier version it was improved from.
+- Row Level Security lets users read only their own rows.
+
 ## Technology Stack
 
 | Component | Technologies |
